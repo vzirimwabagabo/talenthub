@@ -319,7 +319,49 @@ export default function JobDetail() {
 
         <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
           <Card className="p-5">
-            {application ? (
+            {job.source !== "internal" && job.applyUrl ? (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-slate-900">
+                    Apply on {SOURCE_LABEL[job.source] ?? "Employer Site"}
+                  </h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                    This role is hosted externally. Open the employer&apos;s official page to see the exact application form, questions, and required documents.
+                  </p>
+                </div>
+
+                <Button
+                  variant="peach"
+                  className="w-full font-bold"
+                  onClick={() => window.open(job.applyUrl as string, "_blank", "noopener,noreferrer")}
+                >
+                  <ExternalLink className="h-4 w-4" /> Apply on employer site
+                </Button>
+
+                <p className="text-xs leading-relaxed text-slate-500">
+                  Need a clean CV before you apply?{" "}
+                  <Link
+                    to={user ? "/profile" : `/register?next=${encodeURIComponent("/profile")}`}
+                    className="font-semibold text-brand-700 underline"
+                  >
+                    Build and download your PDF CV
+                  </Link>{" "}
+                  for free.
+                </p>
+
+                <Button variant="secondary" className="w-full" onClick={toggleSave}>
+                  {saved ? (
+                    <>
+                      <BookmarkCheck className="h-4 w-4 text-brand-600" /> Saved to your list
+                    </>
+                  ) : (
+                    <>
+                      <Bookmark className="h-4 w-4" /> Save job for later
+                    </>
+                  )}
+                </Button>
+              </div>
+            ) : application ? (
               <div className="text-center">
                 <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-600">
                   <CheckCircle2 className="h-6 w-6" />
@@ -468,7 +510,7 @@ export default function JobDetail() {
               </form>
             )}
 
-            {!application && (
+            {!application && (job.source === "internal" || !job.applyUrl) && (
               <div className="mt-4 flex gap-2">
                 <Button variant="secondary" className="flex-1" onClick={toggleSave}>
                   {saved ? (
