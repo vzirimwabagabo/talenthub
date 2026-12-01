@@ -123,6 +123,64 @@ function normalizeDate(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+const MONTHS = {
+  jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3,
+  may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11,
+};
+
+function toEndOfDayIso(year, monthIndex, day) {
+  if (year < 2020 || year > 2035 || monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31) return null;
+  const d = new Date(Date.UTC(year, monthIndex, day, 23, 59, 59));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+export function normalizeDeadline(value) {
+  if (!value) return null;
+  if (typeof value === 'number') return normalizeDate(value);
+  const text = String(value).trim();
+  if (!text) return null;
+
+  // DD.MM.YYYY (Jobicy) or DD/MM/YYYY
+  let m = text.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);
+  if (m) return toEndOfDayIso(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+
+  // YYYY-MM-DD (date only -> end of day UTC)
+  m = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return toEndOfDayIso(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+
+  // DD Month YYYY (e.g. 27 May 2026, 13th May, 2026)
+  m = text.match(/(\d{1,2})(?:st|nd|rd|th)?[\s,-]+([a-z]{3,9})[\s,-]+(\d{4})/i);
+  if (m && MONTHS[m[2].toLowerCase()] !== undefined) {
+    return toEndOfDayIso(Number(m[3]), MONTHS[m[2].toLowerCase()], Number(m[1]));
+  }
+
+  // Month DD, YYYY (e.g. May 27, 2026)
+  m = text.match(/([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?[\s,]+(\d{4})/i);
+  if (m && MONTHS[m[1].toLowerCase()] !== undefined) {
+    return toEndOfDayIso(Number(m[3]), MONTHS[m[1].toLowerCase()], Number(m[2]));
+  }
+
+  return normalizeDate(text);
+}
+
+export function extractDeadlineFromText(text) {
+  if (!text) return null;
+  const str = String(text);
+  const patterns = [
+    /(?:deadline|closing\s*date|apply\s*(?:before|by)|expires?)[:\s-]+([^\n()|;]{4,45})/i,
+    /deadline-(\d{1,2}-[a-z]{3,9}-\d{4})/i,
+  ];
+  for (const re of patterns) {
+    const match = str.match(re);
+    if (match) {
+      const parsed = normalizeDeadline(match[1].replace(/-/g, ' ').trim());
+      if (parsed) return parsed;
+    }
+  }
+  return null;
+}
+
 function asArray(value) {
   if (!value) return [];
   if (Array.isArray(value)) return value.filter(Boolean);
@@ -284,6 +342,13 @@ function normalizeItem(source, item, index) {
     description,
   });
 
+  const postedAt = normalizeDate(
+    item.publication_date || item.pubDate || item.pub_date || item.created_at || item.date || item.epoch
+  );
+  const expiresAt =
+    normalizeDeadline(item.expires_at || item.expiresAt || item.deadline || item.closing_date || item.expire) ||
+    extractDeadlineFromText(`${title}\n${description.slice(0, 1200)}`);
+
   return {
     source,
     sourceId,
@@ -301,7 +366,8 @@ function normalizeItem(source, item, index) {
     applyUrl: String(applyUrl).slice(0, 1000),
     tags,
     refugeeTags,
-    postedAt: normalizeDate(item.publication_date || item.pubDate || item.pub_date || item.created_at || item.date || item.epoch),
+    postedAt,
+    expiresAt,
   };
 }
 
@@ -376,6 +442,7 @@ function parseJobicyXml(xml) {
       job_type: stripHtml(xmlTag(block, 'jobtype')),
       description: xmlTag(block, 'description'),
       pubDate: parseJobicyDate(stripHtml(xmlTag(block, 'pubdate'))),
+      expires_at: normalizeDeadline(stripHtml(xmlTag(block, 'expire'))),
       remote: true,
     });
   }
@@ -425,6 +492,10 @@ function normalizeMucuruzi(posts) {
 
     const excerpt = stripHtml(post.excerpt?.rendered || '').slice(0, 1500);
     const link = post.link || `https://www.mucuruzi.com/?p=${post.id}`;
+    const expiresAt =
+      extractDeadlineFromText(rawTitle) ||
+      extractDeadlineFromText(link) ||
+      extractDeadlineFromText(excerpt);
 
     jobs.push({
       id: String(post.id),
@@ -436,6 +507,7 @@ function normalizeMucuruzi(posts) {
       category: 'Rwanda Jobs',
       description: excerpt,
       publication_date: post.date || null,
+      expires_at: expiresAt,
       remote: /remote|work from home|wfh/i.test(`${title} ${excerpt}`),
     });
   }
@@ -535,6 +607,7 @@ function normalizeReliefWeb(payload) {
       employment_type: types[0] || '',
       description: f.body || f.how_to_apply || '',
       publication_date: f.date?.created || f.date?.changed,
+      expires_at: f.date?.closing || null,
       remote: /remote|home-based/i.test(`${f.title || ''} ${location}`),
     };
   });
@@ -573,20 +646,17 @@ async function fetchFeed(feed) {
       } else if (feed.kind === 'reliefweb') {
         items = normalizeReliefWeb(payload);
       } else if (feed.kind === 'mucuruzi') {
-        // Pre-normalized — bypass generic normalizeItem mapping
         const rawPosts = Array.isArray(payload) ? payload : [];
-        const mucJobs = normalizeMucuruzi(rawPosts)
+        const nowMs = Date.now();
+        return normalizeMucuruzi(rawPosts)
           .map((item, i) => normalizeItem(feed.source, item, i))
-          .filter(Boolean);
-        if (mucJobs.length === 0) throw new Error('Feed returned no usable listings');
-        return mucJobs;
+          .filter((job) => job && (!job.expiresAt || Date.parse(job.expiresAt) >= nowMs));
       } else if (feed.kind === 'jobinrwanda') {
         const rawPosts = Array.isArray(payload) ? payload : [];
-        const jirJobs = normalizeJobInRwanda(rawPosts)
+        const nowMs = Date.now();
+        return normalizeJobInRwanda(rawPosts)
           .map((item, i) => normalizeItem(feed.source, item, i))
-          .filter(Boolean);
-        if (jirJobs.length === 0) throw new Error('Feed returned no usable listings');
-        return jirJobs;
+          .filter((job) => job && (!job.expiresAt || Date.parse(job.expiresAt) >= nowMs));
       } else if (feed.kind === 'idealist') {
         items = normalizeIdealist(payload);
       } else {
@@ -602,11 +672,12 @@ async function fetchFeed(feed) {
       }
     }
 
+    const nowMs = Date.now();
     const jobs = items
       .map((item, index) => normalizeItem(feed.source, item, index))
-      .filter(Boolean);
+      .filter((job) => job && (!job.expiresAt || Date.parse(job.expiresAt) >= nowMs));
 
-    if (jobs.length === 0) throw new Error('Feed returned no usable listings');
+    if (items.length === 0) throw new Error('Feed returned no usable listings');
     return jobs;
   } finally {
     clearTimeout(timeout);

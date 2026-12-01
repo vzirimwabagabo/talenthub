@@ -202,6 +202,11 @@ export default function JobDetail() {
                   <span>{timeAgo(job.postedAt)}</span>
                   <span>·</span>
                   <span>via {SOURCE_LABEL[job.source] ?? job.source}</span>
+                  {job.expiresAt && (
+                    <span className="font-semibold text-peach-700">
+                      Deadline {new Date(job.expiresAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}
+                    </span>
+                  )}
                 </div>
                 <h1 className="mt-2 font-display text-2xl font-extrabold leading-tight text-slate-900 sm:text-3xl">
                   {job.title}

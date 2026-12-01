@@ -52,6 +52,7 @@ const D1_DDL = [
     refugee_tags TEXT NOT NULL DEFAULT '[]',
     search_text TEXT,
     posted_at TEXT,
+    expires_at TEXT,
     posted_by TEXT,
     edited_by_admin INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
@@ -114,6 +115,7 @@ const D1_DDL = [
     value TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_active_posted ON jobs (is_active, posted_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_jobs_expires ON jobs (expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs (source)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_category ON jobs (category)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_work_mode ON jobs (work_mode)`,
@@ -218,6 +220,9 @@ export async function ensureSchema(env) {
 
   if (env.DB?.isPostgres) {
     for (const stmt of PG_DDL) {
+      if (stmt.startsWith('CREATE INDEX') && stmt.includes('idx_jobs_expires')) {
+        await env.DB.prepare(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS expires_at TEXT`).run();
+      }
       await env.DB.prepare(stmt).run();
     }
     await env.DB.prepare(
@@ -246,6 +251,7 @@ export async function ensureSchema(env) {
     if (!jobNames.has('work_mode')) alters.push(`ALTER TABLE jobs ADD COLUMN work_mode TEXT NOT NULL DEFAULT 'remote'`);
     if (!jobNames.has('refugee_tags')) alters.push(`ALTER TABLE jobs ADD COLUMN refugee_tags TEXT NOT NULL DEFAULT '[]'`);
     if (!jobNames.has('edited_by_admin')) alters.push(`ALTER TABLE jobs ADD COLUMN edited_by_admin INTEGER NOT NULL DEFAULT 0`);
+    if (!jobNames.has('expires_at')) alters.push(`ALTER TABLE jobs ADD COLUMN expires_at TEXT`);
 
     const userCols = await env.DB.prepare(`PRAGMA table_info(users)`).all();
     const userNames = new Set((userCols.results || []).map((col) => col.name));

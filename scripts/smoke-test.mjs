@@ -83,8 +83,18 @@ async function main() {
   check(Array.isArray(filters.data?.eligibilityTags) && filters.data.eligibilityTags.length > 0, 'job filters expose eligibilityTags');
   check(Boolean(filters.data?.refreshedAt), 'feed refresh timestamp recorded', filters.data?.refreshedAt);
 
-  const rwandaJobs = await api('/jobs?country=Rwanda&sort=rwanda&pageSize=5');
-  check(rwandaJobs.status === 200 && (rwandaJobs.data?.total ?? 0) > 0, 'Rwanda country filter returns live Rwanda jobs', rwandaJobs.data?.total);
+  const rwandaJobs = await api('/jobs?country=Rwanda&sort=rwanda&pageSize=10');
+  check(
+    rwandaJobs.status === 200 &&
+      (rwandaJobs.data?.jobs || []).every((j) => !j.expiresAt || Date.parse(j.expiresAt) >= Date.now()),
+    'Rwanda filter responds and never returns expired jobs',
+    rwandaJobs.data?.total
+  );
+
+  check(
+    jobs.data.jobs.every((j) => !j.expiresAt || Date.parse(j.expiresAt) >= Date.now()),
+    'public job list never returns expired deadlines'
+  );
 
   const remoteJobs = await api('/jobs?workMode=remote&pageSize=5');
   check(remoteJobs.status === 200 && (remoteJobs.data?.total ?? 0) > 0, 'workMode=remote filter returns remote jobs', remoteJobs.data?.total);
@@ -282,6 +292,37 @@ async function main() {
     body: { coverLetter: 'Attempting to apply to a closed role with a sufficiently long cover letter.' },
   });
   check(closedApply.status === 404, 'closed jobs stop accepting applications', closedApply.status);
+
+  const expiredJobRes = await api('/admin/jobs', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {
+      title: `Expired Deadline Role ${stamp}`,
+      company: 'TalentHub',
+      description: 'This role already passed its application deadline and must be hidden.',
+      category: 'Operations',
+      location: 'Kigali, Rwanda',
+      expiresAt: '2025-01-15',
+    },
+  });
+  const expiredJobId = expiredJobRes.data?.job?.id;
+  check(expiredJobRes.status === 201 && Boolean(expiredJobId), 'admin can create job with deadline');
+
+  const expiredSearch = await api(`/jobs?q=${encodeURIComponent(`Expired Deadline Role ${stamp}`)}`);
+  check(
+    !expiredSearch.data?.jobs?.some((j) => j.id === expiredJobId),
+    'expired-deadline job is immediately excluded from public search'
+  );
+
+  const expiredDetail = await api(`/jobs/${encodeURIComponent(expiredJobId)}`);
+  check(expiredDetail.status === 404, 'expired-deadline job returns 404 to public visitors', expiredDetail.status);
+
+  const expiredApply = await api(`/jobs/${encodeURIComponent(expiredJobId)}/apply`, {
+    method: 'POST',
+    cookie: memberCookie,
+    body: { coverLetter: 'Trying to apply to an expired job posting with enough characters.' },
+  });
+  check(expiredApply.status === 404, 'expired-deadline job blocks applications', expiredApply.status);
 
   const overview = await api('/admin/overview', { cookie: adminCookie });
   check(

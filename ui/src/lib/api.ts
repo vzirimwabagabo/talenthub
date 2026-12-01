@@ -74,6 +74,7 @@ export type Job = {
   refugeeTags: string[];
   source: string;
   postedAt: string | null;
+  expiresAt: string | null;
   isActive: boolean;
   createdAt: string;
 };

@@ -8,6 +8,7 @@ import {
   verifyPassword,
 } from './auth.js';
 import { getMeta, mapUser, parseTags } from './db.js';
+import { normalizeDeadline } from './feeds.js';
 import { refreshJobs } from './ingest.js';
 import {
   clampInt,
@@ -98,6 +99,7 @@ function serializeJob(row) {
     refugeeTags: parseTags(row.refugee_tags),
     source: row.source,
     postedAt: row.posted_at || row.created_at,
+    expiresAt: row.expires_at || null,
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
   };
@@ -136,9 +138,11 @@ function serializeApplication(row) {
 /* Public                                                             */
 /* ------------------------------------------------------------------ */
 
+const ACTIVE_NOT_EXPIRED = `is_active = 1 AND (expires_at IS NULL OR datetime(expires_at) >= datetime('now'))`;
+
 export async function health({ env }) {
   const [jobsRow, lastIngest] = await Promise.all([
-    env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs WHERE is_active = 1`).first().catch(() => null),
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs WHERE ${ACTIVE_NOT_EXPIRED}`).first().catch(() => null),
     getMeta(env, 'last_ingest').catch(() => null),
   ]);
   let lastIngestAt = null;
@@ -166,8 +170,8 @@ export async function health({ env }) {
 
 export async function stats({ env }) {
   const [jobs, companies, applications, candidates] = await Promise.all([
-    env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs WHERE is_active = 1`).first(),
-    env.DB.prepare(`SELECT COUNT(DISTINCT company) AS c FROM jobs WHERE is_active = 1`).first(),
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs WHERE ${ACTIVE_NOT_EXPIRED}`).first(),
+    env.DB.prepare(`SELECT COUNT(DISTINCT company) AS c FROM jobs WHERE ${ACTIVE_NOT_EXPIRED}`).first(),
     env.DB.prepare(`SELECT COUNT(*) AS c FROM applications`).first(),
     env.DB.prepare(`SELECT COUNT(*) AS c FROM users WHERE role = 'candidate'`).first(),
   ]);
@@ -181,7 +185,7 @@ export async function stats({ env }) {
 }
 
 function buildJobFilterClause({ q, location, remote, workMode, country, eligibility, postedWithin, category, type, source }) {
-  const clauses = ['is_active = 1'];
+  const clauses = [ACTIVE_NOT_EXPIRED];
   const binds = [];
 
   if (q) {
@@ -316,25 +320,25 @@ export async function listJobs({ env, url, ctx }) {
 export async function jobFilters({ env }) {
   const [categories, types, sources, workModes, countries, jobs, lastIngest] = await Promise.all([
     env.DB.prepare(
-      `SELECT category AS value, COUNT(*) AS count FROM jobs WHERE is_active = 1
+      `SELECT category AS value, COUNT(*) AS count FROM jobs WHERE ${ACTIVE_NOT_EXPIRED}
        GROUP BY category ORDER BY count DESC LIMIT 24`
     ).all(),
     env.DB.prepare(
       `SELECT employment_type AS value, COUNT(*) AS count FROM jobs
-       WHERE is_active = 1 AND employment_type IS NOT NULL AND employment_type != ''
+       WHERE ${ACTIVE_NOT_EXPIRED} AND employment_type IS NOT NULL AND employment_type != ''
        GROUP BY employment_type ORDER BY count DESC LIMIT 12`
     ).all(),
     env.DB.prepare(
-      `SELECT source AS value, COUNT(*) AS count FROM jobs WHERE is_active = 1
+      `SELECT source AS value, COUNT(*) AS count FROM jobs WHERE ${ACTIVE_NOT_EXPIRED}
        GROUP BY source ORDER BY count DESC`
     ).all(),
     env.DB.prepare(
-      `SELECT work_mode AS value, COUNT(*) AS count FROM jobs WHERE is_active = 1
+      `SELECT work_mode AS value, COUNT(*) AS count FROM jobs WHERE ${ACTIVE_NOT_EXPIRED}
        GROUP BY work_mode ORDER BY count DESC`
     ).all(),
     env.DB.prepare(
       `SELECT country AS value, COUNT(*) AS count FROM jobs
-       WHERE is_active = 1 AND country IS NOT NULL AND country != ''
+       WHERE ${ACTIVE_NOT_EXPIRED} AND country IS NOT NULL AND country != ''
        GROUP BY country ORDER BY CASE
          WHEN country = 'Rwanda' THEN 0
          WHEN country IN ('Kenya','Uganda','Tanzania','Burundi','DR Congo','Ethiopia') THEN 1
@@ -342,7 +346,7 @@ export async function jobFilters({ env }) {
          ELSE 3
        END, count DESC LIMIT 30`
     ).all(),
-    env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs WHERE is_active = 1`).first(),
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs WHERE ${ACTIVE_NOT_EXPIRED}`).first(),
     getMeta(env, 'last_ingest'),
   ]);
 
@@ -382,8 +386,9 @@ export async function jobFilters({ env }) {
 export async function getJob({ env, params, user }) {
   const row = await env.DB.prepare(`SELECT * FROM jobs WHERE id = ?`).bind(params.id).first();
   if (!row) return fail(404, 'That job could not be found.');
-  if (!row.is_active && user?.role !== 'admin') {
-    return fail(404, 'This job posting is no longer open.');
+  const expired = Boolean(row.expires_at && Date.parse(row.expires_at) < Date.now());
+  if ((!row.is_active || expired) && user?.role !== 'admin') {
+    return fail(404, expired ? 'This job posting has passed its application deadline.' : 'This job posting is no longer open.');
   }
 
   let application = null;
@@ -642,7 +647,9 @@ export async function applyToJob({ request, env, params, user }) {
 
   const body = await jsonBody(request);
   const job = await env.DB.prepare(`SELECT * FROM jobs WHERE id = ?`).bind(params.id).first();
-  if (!job || !job.is_active) return fail(404, 'This job is no longer accepting applications.');
+  if (!job || !job.is_active || (job.expires_at && Date.parse(job.expires_at) < Date.now())) {
+    return fail(404, 'This job is no longer accepting applications.');
+  }
 
   const coverLetter = readString(body.coverLetter, 4000);
   if (coverLetter.length < 30) {
@@ -884,6 +891,7 @@ export async function adminCreateJob({ request, env, user }) {
   const employmentType = readString(body.employmentType, 60);
   const salary = readString(body.salary, 120);
   const applyUrl = readString(body.applyUrl, 1000);
+  const expiresAt = body.expiresAt ? normalizeDeadline(body.expiresAt) : null;
   const refugeeTags = Array.isArray(body.refugeeTags)
     ? body.refugeeTags.map((t) => readString(t, 40)).filter(Boolean).slice(0, 6)
     : [];
@@ -913,9 +921,9 @@ export async function adminCreateJob({ request, env, user }) {
 
   await env.DB.prepare(
     `INSERT INTO jobs (id, source, source_id, title, company, location, country, work_mode, remote, category,
-       employment_type, salary, description, apply_url, tags, refugee_tags, search_text, posted_at, posted_by,
+       employment_type, salary, description, apply_url, tags, refugee_tags, search_text, posted_at, expires_at, posted_by,
        edited_by_admin, is_active, created_at, updated_at)
-     VALUES (?, 'internal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, 1, 1, ?, ?)`
+     VALUES (?, 'internal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, 1, 1, ?, ?)`
   )
     .bind(
       id,
@@ -934,6 +942,7 @@ export async function adminCreateJob({ request, env, user }) {
       JSON.stringify(refugeeTags),
       searchText,
       now,
+      expiresAt,
       user.id,
       now,
       now
@@ -1007,6 +1016,10 @@ export async function adminUpdateJob({ request, env, params, user }) {
   if ('isActive' in body) {
     updates.push('is_active = ?');
     values.push(body.isActive ? 1 : 0);
+  }
+  if ('expiresAt' in body) {
+    updates.push('expires_at = ?');
+    values.push(body.expiresAt ? normalizeDeadline(body.expiresAt) : null);
   }
 
   if (updates.length === 0) return fail(400, 'Nothing to update.');
@@ -1228,7 +1241,7 @@ export async function recommendedJobs({ env, user }) {
   const wantsRwanda = /\b(rwanda|kigali|east africa)\b/i.test(user.location || '');
 
   const rows = await env.DB.prepare(
-    `SELECT * FROM jobs WHERE is_active = 1 ORDER BY COALESCE(posted_at, created_at) DESC LIMIT 250`
+    `SELECT * FROM jobs WHERE ${ACTIVE_NOT_EXPIRED} ORDER BY COALESCE(posted_at, created_at) DESC LIMIT 250`
   ).all();
 
   const scored = [];

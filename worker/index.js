@@ -126,7 +126,7 @@ async function buildSitemapXml(env, origin) {
   await ensureSchema(env);
   const rows = await env.DB.prepare(
     `SELECT id, COALESCE(updated_at, posted_at, created_at) AS lastmod
-     FROM jobs WHERE is_active = 1
+     FROM jobs WHERE is_active = 1 AND (expires_at IS NULL OR datetime(expires_at) >= datetime('now'))
      ORDER BY COALESCE(posted_at, created_at) DESC LIMIT 1000`
   ).all();
 
@@ -162,7 +162,8 @@ async function injectSeoHead(html, url, env) {
     try {
       await ensureSchema(env);
       const job = await env.DB.prepare(`SELECT * FROM jobs WHERE id = ?`).bind(jobId).first();
-      if (job && job.is_active) {
+      const isExpired = Boolean(job?.expires_at && Date.parse(job.expires_at) < Date.now());
+      if (job && job.is_active && !isExpired) {
         const canonical = `${origin}/jobs/${encodeURIComponent(job.id)}`;
         titleOverride = `${job.title} at ${job.company} — TalentHub`;
         descOverride = String(job.description || `${job.title} at ${job.company} (${job.location || 'Remote'})`)
@@ -178,6 +179,7 @@ async function injectSeoHead(html, url, env) {
             title: job.title,
             description: String(job.description).slice(0, 4000),
             datePosted: String(job.posted_at || job.created_at).slice(0, 10),
+            validThrough: job.expires_at ? String(job.expires_at).slice(0, 10) : undefined,
             hiringOrganization: {
               '@type': 'Organization',
               name: job.company,

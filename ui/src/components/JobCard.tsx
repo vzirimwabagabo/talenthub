@@ -135,7 +135,14 @@ export default function JobCard({
       )}
 
       <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-400">
-        <span>{timeAgo(job.postedAt)}</span>
+        <span>
+          {timeAgo(job.postedAt)}
+          {job.expiresAt && (
+            <span className="ml-1.5 font-medium text-peach-700">
+              · Closes {new Date(job.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+            </span>
+          )}
+        </span>
         <div className="flex items-center gap-3">
           <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
             {SOURCE_LABEL[job.source] ?? job.source}

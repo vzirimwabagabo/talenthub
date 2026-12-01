@@ -4,8 +4,8 @@ import { setMeta } from './db.js';
 const INSERT_JOB = `INSERT INTO jobs (
   id, source, source_id, title, company, company_logo, location, country, work_mode, remote,
   category, employment_type, salary, description, apply_url, tags, refugee_tags, search_text,
-  posted_at, is_active, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  posted_at, expires_at, is_active, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 ON CONFLICT(source, source_id) DO UPDATE SET
   title = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.title ELSE excluded.title END,
   company = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.company ELSE excluded.company END,
@@ -23,6 +23,7 @@ ON CONFLICT(source, source_id) DO UPDATE SET
   refugee_tags = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.refugee_tags ELSE excluded.refugee_tags END,
   search_text = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.search_text ELSE excluded.search_text END,
   posted_at = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.posted_at ELSE excluded.posted_at END,
+  expires_at = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.expires_at ELSE excluded.expires_at END,
   is_active = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.is_active ELSE 1 END,
   updated_at = excluded.updated_at`;
 
@@ -67,6 +68,7 @@ function buildStatement(env, job) {
     JSON.stringify(job.refugeeTags || []),
     searchText,
     job.postedAt,
+    job.expiresAt || null,
     now,
     now
   );
@@ -81,6 +83,13 @@ export async function refreshJobs(env) {
     const chunk = jobs.slice(index, index + 40);
     await env.DB.batch(chunk.map((job) => buildStatement(env, job)));
   }
+
+  // Immediately deactivate any listing whose application deadline has passed
+  await env.DB.prepare(
+    `UPDATE jobs SET is_active = 0
+     WHERE expires_at IS NOT NULL
+       AND datetime(expires_at) < datetime('now')`
+  ).run();
 
   await env.DB.prepare(
     `UPDATE jobs SET is_active = 0
