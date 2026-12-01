@@ -93,8 +93,8 @@ export default function Layout() {
       >
         Skip to main content
       </a>
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-brand-800/95 shadow-sm backdrop-blur">
-        <div className="mx-auto flex h-[70px] w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+      <header className="sticky top-0 z-40 w-full border-b border-white/10 bg-gradient-to-r from-[#17373D] via-[#1E464E] to-[#23535B] shadow-md backdrop-blur">
+        <div className="mx-auto flex h-[72px] w-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
           <div className="shrink-0">
             <Brand light />
           </div>
@@ -285,8 +285,8 @@ export default function Layout() {
         <Outlet />
       </main>
 
-      <footer className="mt-20 border-t border-brand-900/20 bg-brand-800 text-white">
-        <div className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
+      <footer className="mt-20 w-full border-t border-white/10 bg-gradient-to-br from-[#17373D] via-[#1E464E] to-[#112A2F] text-white">
+        <div className="mx-auto w-full max-w-[1440px] px-4 py-12 sm:px-6 lg:px-10">
           <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1.1fr]">
             <div className="space-y-3">
               <Brand light />

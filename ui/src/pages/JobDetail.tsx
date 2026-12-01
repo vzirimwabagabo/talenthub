@@ -165,7 +165,7 @@ export default function JobDetail() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1440px] px-4 py-8 sm:px-6 lg:px-10">
       <Link
         to="/jobs"
         className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900"

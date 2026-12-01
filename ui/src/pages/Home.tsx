@@ -47,7 +47,7 @@ export default function Home() {
         <div className="pointer-events-none absolute -bottom-24 -right-24 h-96 w-96 rounded-full bg-peach-400/20 blur-3xl" />
         <div className="pointer-events-none absolute -left-24 top-10 h-72 w-72 rounded-full bg-brand-500/25 blur-3xl" />
 
-        <div className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:py-20">
+        <div className="mx-auto grid w-full max-w-[1440px] items-center gap-12 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:px-10 lg:py-20">
           <div className="lg:col-span-6">
             <h1 className="font-display text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-[3.4rem]">
               Real Work for
@@ -207,7 +207,7 @@ export default function Home() {
       </section>
 
       {/* Quick pathways */}
-      <section className="mx-auto w-full max-w-6xl px-4 pt-12 sm:px-6">
+      <section className="mx-auto w-full max-w-[1440px] px-4 pt-12 sm:px-6 lg:px-10">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
             {
@@ -251,7 +251,7 @@ export default function Home() {
       </section>
 
       {/* Latest live roles */}
-      <section className="mx-auto w-full max-w-6xl px-4 pt-14 sm:px-6">
+      <section className="mx-auto w-full max-w-[1440px] px-4 pt-14 sm:px-6 lg:px-10">
         <div className="flex items-end justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">
@@ -279,7 +279,7 @@ export default function Home() {
       </section>
 
       {/* How it works */}
-      <section className="mx-auto w-full max-w-6xl px-4 pt-16 sm:px-6">
+      <section className="mx-auto w-full max-w-[1440px] px-4 pt-16 sm:px-6 lg:px-10">
         <div className="rounded-3xl border border-slate-200/80 bg-white p-8 shadow-soft sm:p-10">
           <div className="max-w-2xl">
             <p className="text-xs font-semibold uppercase tracking-wider text-peach-600">
