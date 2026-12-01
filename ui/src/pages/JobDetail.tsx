@@ -202,9 +202,13 @@ export default function JobDetail() {
                   <span>{timeAgo(job.postedAt)}</span>
                   <span>·</span>
                   <span>via {SOURCE_LABEL[job.source] ?? job.source}</span>
-                  {job.expiresAt && (
+                  {job.expiresAt ? (
                     <span className="font-semibold text-peach-700">
-                      Deadline {new Date(job.expiresAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}
+                      Deadline: {new Date(job.expiresAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}
+                    </span>
+                  ) : (
+                    <span className="text-slate-500">
+                      Deadline: Open until filled (not specified by source)
                     </span>
                   )}
                 </div>

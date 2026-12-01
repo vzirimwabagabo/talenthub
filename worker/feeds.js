@@ -168,7 +168,7 @@ export function extractDeadlineFromText(text) {
   if (!text) return null;
   const str = String(text);
   const patterns = [
-    /(?:deadline|closing\s*date|apply\s*(?:before|by)|expires?)[:\s-]+([^\n()|;]{4,45})/i,
+    /(?:deadline|closing\s*(?:date|on)|applications?\s*close(?:\s*on)?|apply\s*(?:before|by)|valid\s*through|expires?)[:\s-]+([^\n()|;]{4,45})/i,
     /deadline-(\d{1,2}-[a-z]{3,9}-\d{4})/i,
   ];
   for (const re of patterns) {
