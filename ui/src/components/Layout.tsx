@@ -80,6 +80,11 @@ export default function Layout() {
     navigate("/");
   }
 
+  const search = new URLSearchParams(location.search);
+  const isRwandaTab = location.pathname === "/jobs" && search.get("country") === "Rwanda";
+  const isRemoteTab = location.pathname === "/jobs" && search.get("workMode") === "remote";
+  const isAllJobsTab = location.pathname === "/jobs" && !isRwandaTab && !isRemoteTab;
+
   return (
     <div className="flex min-h-screen flex-col">
       <a
@@ -88,39 +93,44 @@ export default function Layout() {
       >
         Skip to main content
       </a>
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-brand-700/95 backdrop-blur">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
-          <Brand light />
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-brand-800/95 shadow-sm backdrop-blur">
+        <div className="mx-auto flex h-[70px] w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="shrink-0">
+            <Brand light />
+          </div>
 
-          <nav className="hidden items-center gap-1 md:flex">
-            <NavLink to="/jobs" end className={navClass}>
-              Browse Jobs
-            </NavLink>
+          <nav aria-label="Primary" className="hidden items-center gap-1.5 md:flex">
+            <Link
+              to="/jobs"
+              className={navClass({ isActive: isAllJobsTab })}
+            >
+              <span className="whitespace-nowrap">Browse Jobs</span>
+            </Link>
             <Link
               to="/jobs?country=Rwanda&sort=rwanda"
-              className="rounded-lg px-3 py-2 text-sm font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+              className={navClass({ isActive: isRwandaTab })}
             >
-              Rwanda &amp; Local
+              <span className="whitespace-nowrap">Rwanda &amp; Local</span>
             </Link>
             <Link
               to="/jobs?workMode=remote"
-              className="rounded-lg px-3 py-2 text-sm font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+              className={navClass({ isActive: isRemoteTab })}
             >
-              Remote
+              <span className="whitespace-nowrap">Remote</span>
             </Link>
             {user && (
               <NavLink to="/dashboard" className={navClass}>
-                My Applications
+                <span className="whitespace-nowrap">Dashboard</span>
               </NavLink>
             )}
             {user && (
               <NavLink to="/saved" className={navClass}>
-                Saved
+                <span className="whitespace-nowrap">Saved</span>
               </NavLink>
             )}
             {isAdmin && (
               <NavLink to="/admin" className={navClass}>
-                Admin
+                <span className="whitespace-nowrap">Admin</span>
               </NavLink>
             )}
           </nav>
@@ -275,24 +285,100 @@ export default function Layout() {
         <Outlet />
       </main>
 
-      <footer className="mt-16 border-t border-slate-200 bg-white">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between">
-          <div className="space-y-2">
-            <Brand />
-            <p className="max-w-sm text-sm leading-relaxed text-slate-500">
-              Connecting refugees and displaced professionals in Rwanda and worldwide with verified
-              remote, hybrid, and on-site opportunities.
-            </p>
+      <footer className="mt-20 border-t border-brand-900/20 bg-brand-800 text-white">
+        <div className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
+          <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1.1fr]">
+            <div className="space-y-3">
+              <Brand light />
+              <p className="max-w-xs text-sm leading-relaxed text-white/75">
+                Connecting refugees and displaced professionals in Rwanda, East Africa, and
+                worldwide with verified remote, hybrid, and on-site roles.
+              </p>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-peach-300">
+                Explore Roles
+              </h3>
+              <ul className="mt-3 space-y-2 text-sm text-white/80">
+                <li>
+                  <Link to="/jobs" className="transition hover:text-white">
+                    All open roles
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/jobs?country=Rwanda&sort=rwanda" className="transition hover:text-white">
+                    Rwanda &amp; local
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/jobs?workMode=remote" className="transition hover:text-white">
+                    Remote worldwide
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/jobs?workMode=hybrid" className="transition hover:text-white">
+                    Hybrid roles
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/jobs?eligibility=NGO+%26+Humanitarian" className="transition hover:text-white">
+                    NGO &amp; humanitarian
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-peach-300">
+                Candidate Tools
+              </h3>
+              <ul className="mt-3 space-y-2 text-sm text-white/80">
+                <li>
+                  <Link to="/profile" className="transition hover:text-white">
+                    Built-in CV builder
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/dashboard" className="transition hover:text-white">
+                    Applications &amp; alerts
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/saved" className="transition hover:text-white">
+                    Saved roles
+                  </Link>
+                </li>
+                {!user && (
+                  <li>
+                    <Link to="/register" className="transition hover:text-white">
+                      Create free account
+                    </Link>
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-peach-300">
+                Verified Feeds
+              </h3>
+              <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm text-white/75">
+                <li>Mucuruzi</li>
+                <li>Remotive</li>
+                <li>Jobicy</li>
+                <li>Arbeitnow</li>
+                <li>RemoteOK</li>
+                <li>Himalayas</li>
+                <li>WeWorkRemotely</li>
+                <li>Working Nomads</li>
+              </ul>
+            </div>
           </div>
-          <div className="space-y-2 text-sm text-slate-500">
-            <p className="font-medium text-ink">Live job feeds</p>
-            <p className="leading-relaxed">
-              Remotive · Jobicy · Arbeitnow · RemoteOK · Himalayas · WeWorkRemotely · Working Nomads ·
-              Mucuruzi (Rwanda) · ReliefWeb
-            </p>
-            <p className="text-xs text-slate-400">
-              © {new Date().getFullYear()} TalentHub. Every listing links directly to its verified source.
-            </p>
+
+          <div className="mt-10 flex flex-col items-start justify-between gap-3 border-t border-white/10 pt-6 text-xs text-white/60 sm:flex-row sm:items-center">
+            <p>© {new Date().getFullYear()} TalentHub. Free for all candidates.</p>
+            <p>Every external listing links directly to its original employer posting.</p>
           </div>
         </div>
       </footer>
