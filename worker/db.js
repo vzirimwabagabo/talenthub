@@ -1,9 +1,12 @@
-// D1 schema bootstrap. Tables are created on first use so a fresh
-// environment (local or hosted) works without a separate migration step.
+import { neon } from '@neondatabase/serverless';
+
+// Database bootstrap & adapter.
+// Uses Neon Postgres (@neondatabase/serverless) when DATABASE_URL is configured,
+// and falls back to Cloudflare D1 (env.DB) otherwise.
 
 const SCHEMA_VERSION = '4';
 
-const DDL = [
+const D1_DDL = [
   `CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL UNIQUE,
@@ -123,10 +126,109 @@ const DDL = [
   `CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs (created_at DESC)`,
 ];
 
+const PG_DDL = D1_DDL.map((stmt) =>
+  stmt.replace(/DEFAULT \(datetime\('now'\)\)/g, "DEFAULT (NOW()::text)")
+);
+
+function translateSqlForPg(rawSql) {
+  let sql = rawSql
+    .replace(/\bLIKE\s+\?\s+ESCAPE\s+'\\'/gi, "ILIKE ? ESCAPE '\\'")
+    .replace(/\bLIKE\s+\?/gi, 'ILIKE ?')
+    .replace(/date\('now',\s*'-60 days'\)/gi, "(NOW() - INTERVAL '60 days')::date")
+    .replace(/date\('now',\s*'-365 days'\)/gi, "(NOW() - INTERVAL '365 days')::date")
+    .replace(/datetime\('now',\s*'-1 day'\)/gi, "(NOW() - INTERVAL '1 day')")
+    .replace(/datetime\('now',\s*'-7 days'\)/gi, "(NOW() - INTERVAL '7 days')")
+    .replace(/datetime\('now',\s*'-30 days'\)/gi, "(NOW() - INTERVAL '30 days')")
+    .replace(/datetime\('now',\s*'-60 days'\)/gi, "(NOW() - INTERVAL '60 days')")
+    .replace(/datetime\('now',\s*'-365 days'\)/gi, "(NOW() - INTERVAL '365 days')")
+    .replace(/datetime\('now'\)/gi, 'NOW()')
+    .replace(/datetime\(((?:[^()]+|\([^()]*\))+)\)/gi, '($1)::timestamptz')
+    .replace(/\bdate\(((?:[^()]+|\([^()]*\))+)\)/gi, '($1)::date');
+
+  // Replace ? placeholders outside single-quoted string literals with $1, $2, ...
+  let out = '';
+  let idx = 1;
+  let inQuote = false;
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    if (ch === "'") {
+      if (inQuote && sql[i + 1] === "'") {
+        out += "''";
+        i += 1;
+        continue;
+      }
+      inQuote = !inQuote;
+      out += ch;
+    } else if (ch === '?' && !inQuote) {
+      out += `$${idx}`;
+      idx += 1;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function createPgDb(databaseUrl) {
+  const sql = neon(databaseUrl);
+
+  function makeStmt(rawSql, params = []) {
+    const pgSql = translateSqlForPg(rawSql);
+    return {
+      pgSql,
+      params,
+      bind(...args) {
+        return makeStmt(rawSql, args);
+      },
+      async first() {
+        const rows = await sql.query(pgSql, params);
+        return rows[0] ?? null;
+      },
+      async all() {
+        const rows = await sql.query(pgSql, params);
+        return { results: rows };
+      },
+      async run() {
+        const rows = await sql.query(pgSql, params);
+        return { results: rows, success: true };
+      },
+    };
+  }
+
+  return {
+    isPostgres: true,
+    prepare(rawSql) {
+      return makeStmt(rawSql, []);
+    },
+    async batch(statements) {
+      if (!statements.length) return [];
+      return sql.transaction(statements.map((stmt) => sql.query(stmt.pgSql, stmt.params)));
+    },
+  };
+}
+
 let schemaReady = false;
 
 export async function ensureSchema(env) {
+  if (env.DATABASE_URL && !env.DB?.isPostgres) {
+    env.DB = createPgDb(env.DATABASE_URL);
+  }
+
   if (schemaReady) return;
+
+  if (env.DB?.isPostgres) {
+    for (const stmt of PG_DDL) {
+      await env.DB.prepare(stmt).run();
+    }
+    await env.DB.prepare(
+      `INSERT INTO meta (key, value) VALUES ('schema_version', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+    )
+      .bind(SCHEMA_VERSION)
+      .run();
+    schemaReady = true;
+    return;
+  }
 
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`
@@ -136,7 +238,6 @@ export async function ensureSchema(env) {
     `SELECT value FROM meta WHERE key = 'schema_version'`
   ).first();
 
-  // Always verify required columns once per isolate boot so partial migrations self-heal.
   const jobCols = await env.DB.prepare(`PRAGMA table_info(jobs)`).all();
   if ((jobCols.results || []).length > 0) {
     const jobNames = new Set((jobCols.results || []).map((col) => col.name));
@@ -164,12 +265,12 @@ export async function ensureSchema(env) {
   }
 
   if (version?.value === SCHEMA_VERSION) {
-    await env.DB.batch(DDL.map((statement) => env.DB.prepare(statement)));
+    await env.DB.batch(D1_DDL.map((statement) => env.DB.prepare(statement)));
     schemaReady = true;
     return;
   }
 
-  await env.DB.batch(DDL.map((statement) => env.DB.prepare(statement)));
+  await env.DB.batch(D1_DDL.map((statement) => env.DB.prepare(statement)));
 
   await env.DB.prepare(
     `INSERT INTO meta (key, value) VALUES ('schema_version', ?)

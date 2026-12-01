@@ -46,10 +46,10 @@ TalentHub is a refugee-focused job discovery and application platform prioritize
 
 | Layer | Technology |
 | --- | --- |
-| **API & Cron** | Cloudflare Worker (ES modules, zero runtime dependencies) |
-| **Database** | Cloudflare D1 (SQLite), auto-migrated to schema v3 on first request |
+| **API & Cron** | Cloudflare Worker (ES modules) |
+| **Database** | **Neon Serverless Postgres** (`@neondatabase/serverless` via `DATABASE_URL`, with Cloudflare D1 fallback) — auto-migrated on first request |
 | **Frontend** | React 18 + TypeScript + Vite + Tailwind CSS (Deep Teal & Warm Peach palette) |
-| **Verification** | TypeScript (`tsc --noEmit`) + End-to-End Smoke Suite (`scripts/smoke-test.mjs`, 52 checks) |
+| **Verification** | TypeScript (`tsc --noEmit`) + End-to-End Smoke Suite (`scripts/smoke-test.mjs`, 68 checks) |
 
 ---
 
@@ -143,7 +143,7 @@ Local SQLite state is stored in `.wrangler/state`. To reset the local database, 
 ```bash
 npm run check        # TypeScript check (ui/tsconfig.app.json)
 npm run build        # Production UI + Worker build
-npm run test:api     # 52 end-to-end API checks (scripts/smoke-test.mjs)
+npm run test:api     # 68 end-to-end API, security & SEO checks (scripts/smoke-test.mjs)
 ```
 
 If `ADMIN_INVITE_CODE` is configured in `.dev.vars`, pass it when running the smoke suite:
@@ -169,7 +169,9 @@ Run `npm run build` and deploy via Wrangler or your Cloudflare hosting integrati
 ```text
 worker/              Cloudflare Worker API (index.js, api.js, auth.js, db.js, feeds.js, ingest.js, util.js)
 ui/                  React 18 + TypeScript + Tailwind client (pages, components, lib)
-scripts/             Worker build script (build-worker.mjs) and 52-check smoke suite (smoke-test.mjs)
+scripts/             Worker build script (build-worker.mjs) and 68-check smoke suite (smoke-test.mjs)
+docs/                Security/threat model, privacy & legal-readiness matrix, deployment/ops, checklist
+neon.ts              Neon Postgres project & branch policy configuration
 dist/                Compiled Worker output (dist/worker.js)
 wrangler.toml        Cloudflare Worker, D1, Assets, and Cron configuration
 sites.manifest.json  Deployment manifest

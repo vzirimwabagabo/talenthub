@@ -288,7 +288,7 @@ export async function listJobs({ env, url, ctx }) {
     sort === 'oldest'
       ? 'COALESCE(posted_at, created_at) ASC'
       : sort === 'company'
-        ? 'company COLLATE NOCASE ASC, COALESCE(posted_at, created_at) DESC'
+        ? 'LOWER(company) ASC, COALESCE(posted_at, created_at) DESC'
         : sort === 'rwanda'
           ? `CASE WHEN country = 'Rwanda' OR location LIKE '%Rwanda%' OR location LIKE '%Kigali%' THEN 0 WHEN country IN ('Kenya','Uganda','Tanzania','Burundi','DR Congo') THEN 1 WHEN country = 'Worldwide' THEN 2 ELSE 3 END ASC, COALESCE(posted_at, created_at) DESC`
           : 'COALESCE(posted_at, created_at) DESC';

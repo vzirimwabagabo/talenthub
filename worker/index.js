@@ -306,7 +306,9 @@ export default {
 
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(
-      refreshJobs(env).catch((error) => console.error('Scheduled job refresh failed', error))
+      ensureSchema(env)
+        .then(() => refreshJobs(env))
+        .catch((error) => console.error('Scheduled job refresh failed', error))
     );
   },
 };

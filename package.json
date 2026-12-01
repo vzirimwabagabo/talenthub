@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@neon/config": "^1.14.11",
-    "@neon/env": "^2.1.14"
+    "@neon/env": "^2.1.14",
+    "@neondatabase/serverless": "^1.2.2"
   }
 }

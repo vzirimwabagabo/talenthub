@@ -4,8 +4,8 @@
 
 - **Compute & Routing:** Cloudflare Workers (`worker/index.js`, compiled to `dist/worker.js` via `scripts/build-worker.mjs`).
 - **Static Assets:** React/Vite SPA (`ui/dist`) bound as `ASSETS` with `not_found_handling = "single-page-application"` (`wrangler.toml`).
-- **Database:** Cloudflare D1 (`DB` binding). Schema v4 and idempotent column self-healing run automatically in `worker/db.js`.
-- **Scheduled Ingestion:** Cron trigger `0 */2 * * *` (every 2 hours) calls `refreshJobs(env)` in `worker/ingest.js`.
+- **Database:** **Neon Serverless Postgres** (`@neondatabase/serverless` via `DATABASE_URL`, with Cloudflare D1 `DB` fallback). Schema v4 and indexes are created automatically in `worker/db.js`.
+- **Scheduled Ingestion:** Cron trigger `0 */2 * * *` (every 2 hours) calls `ensureSchema(env)` and `refreshJobs(env)` in `worker/ingest.js`.
 
 ## 2. Environments (Local, Staging, Production)
 
@@ -18,6 +18,7 @@ Never share a D1 database or secret between staging and production.
 | **Production** | Dedicated D1 (`talent-hub-prod`) | `npx wrangler secret put ...` | **Do not** set `ALLOW_FIRST_USER_ADMIN` |
 
 ### Environment Variables & Secrets
+- `DATABASE_URL` *(recommended for production)*: Neon Postgres pooled connection string (`npx wrangler secret put DATABASE_URL`). Managed via `neon deploy` / `neon.ts` (`restless-tooth-80387532`).
 - `ADMIN_INVITE_CODE` *(optional secret)*: Required during `/register` to create an admin account. Remove or rotate after onboarding admins.
 - `RELIEFWEB_APPNAME` *(optional secret/var)*: Approved appname from `https://apidoc.reliefweb.int/#appname` to enable live East Africa humanitarian/NGO/UN jobs.
 - `ALLOW_FIRST_USER_ADMIN` *(local bootstrap only)*: Leave **unset** in production so public signups can never self-promote to admin.
