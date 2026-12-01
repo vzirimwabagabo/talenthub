@@ -1,0 +1,24 @@
+{
+  "name": "talent-hub",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TalentHub — job discovery and application platform for the TalentHub community.",
+  "scripts": {
+    "install:ui": "npm --prefix ui install",
+    "build": "npm --prefix ui run build && node scripts/build-worker.mjs",
+    "dev": "wrangler dev --port 8787",
+    "dev:ui": "npm --prefix ui run dev",
+    "start": "wrangler dev --port 8787",
+    "test:api": "node scripts/smoke-test.mjs",
+    "check": "npm --prefix ui run typecheck"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.10",
+    "wrangler": "^4.42.0"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.11",
+    "@neon/env": "^2.1.14"
+  }
+}

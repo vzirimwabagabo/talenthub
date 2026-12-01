@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.wrangler/
+*.log
+.env
+.env.local
+.env.*.local
+
+.dev.vars
+.admin-invite
+.neon
