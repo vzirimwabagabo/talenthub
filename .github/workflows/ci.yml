@@ -32,6 +32,8 @@ jobs:
       - run: npm run test:auth-validation
       - run: npm run test:admin-users
       - run: npm run test:password-hash
+      - run: npm run test:password-blocklist
+      - run: npm run test:audit-retention
       - run: npm run test:schema-readiness
       - run: npm run test:job-sources
       - run: npm run build

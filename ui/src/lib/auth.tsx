@@ -14,7 +14,7 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   isAdmin: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<User>;
   register: (input: {
     name: string;
     email: string;
@@ -54,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     const result = await api.login({ email, password });
     setUser(result.user);
+    return result.user;
   }, []);
 
   const register = useCallback<AuthContextValue["register"]>(async (input) => {

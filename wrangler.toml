@@ -8,7 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 directory = "./ui/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/", "/jobs*", "/login", "/register", "/dashboard*", "/profile*", "/saved*", "/admin*", "/resources*", "/api/*", "/robots.txt", "/sitemap.xml"]
+  run_worker_first = ["/", "/jobs*", "/login", "/register", "/dashboard*", "/profile*", "/saved*", "/admin*", "/resources*", "/privacy*", "/api/*", "/robots.txt", "/sitemap.xml"]
 
 [[durable_objects.bindings]]
 name = "AUTH_RATE_LIMITER"

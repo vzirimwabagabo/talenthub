@@ -12,6 +12,7 @@ import { getMeta, mapUser, parseTags, setMeta } from './db.js';
 import { normalizeDeadline } from './feeds.js';
 import { refreshJobs } from './ingest.js';
 import { consumeRateLimit } from './rate-limit.js';
+import { isPasswordBlocklisted } from './password-blocklist.js';
 import {
   clampInt,
   escapeLike,
@@ -493,6 +494,15 @@ export async function register({ request, env }) {
   if (password.length < 15) return fail(400, 'Password must be at least 15 characters.');
   if (password.length > 200) return fail(400, 'Password is too long.');
 
+  try {
+    if (await isPasswordBlocklisted(password)) {
+      return fail(400, 'Choose a password that has not appeared in known breaches and does not include the TalentHub name.');
+    }
+  } catch {
+    console.error('Password screening service unavailable during registration');
+    return fail(503, 'Password safety checks are temporarily unavailable. Please try again shortly.');
+  }
+
   const existing = await env.DB.prepare(`SELECT id FROM users WHERE email = ?`).bind(email).first();
   if (existing) {
     return fail(409, 'An account with that email already exists. Try signing in.');
@@ -679,6 +689,15 @@ export async function changePassword({ request, env, user }) {
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
 
   if (newPassword.length < 15) return fail(400, 'New password must be at least 15 characters.');
+  if (newPassword.length > 200) return fail(400, 'New password is too long.');
+  try {
+    if (await isPasswordBlocklisted(newPassword)) {
+      return fail(400, 'Choose a password that has not appeared in known breaches and does not include the TalentHub name.');
+    }
+  } catch {
+    console.error('Password screening service unavailable during password change');
+    return fail(503, 'Password safety checks are temporarily unavailable. Please try again shortly.');
+  }
 
   const row = await env.DB.prepare(`SELECT password_hash FROM users WHERE id = ?`).bind(user.id).first();
   if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
@@ -1698,17 +1717,29 @@ export async function adminUpdateReport({ request, env, params, user }) {
   return json({ ok: true, status, closedJob: closeJob });
 }
 
-export async function adminAuditLogs({ env, user }) {
+export async function adminAuditLogs({ env, user, url }) {
   const denied = requireAdmin(user);
   if (denied) return denied;
 
+  const pageSize = clampInt(url.searchParams.get('pageSize'), 100, 1, 100);
+  const cursorCreatedAt = readString(url.searchParams.get('before'), 40);
+  const cursorId = readString(url.searchParams.get('beforeId'), 80);
+  const cutoff = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString();
+  const cursorClause = cursorCreatedAt && cursorId ? 'AND (created_at, id) < (?, ?)' : '';
+  const binds = cursorClause ? [cutoff, cursorCreatedAt, cursorId, pageSize + 1] : [cutoff, pageSize + 1];
   const rows = await env.DB.prepare(
     `SELECT id, actor_id, actor_role, action, target_type, target_id, metadata_json, created_at
-     FROM audit_logs ORDER BY created_at DESC LIMIT 100`
-  ).all();
+     FROM audit_logs WHERE created_at >= ? ${cursorClause}
+     ORDER BY created_at DESC, id DESC LIMIT ?`
+  ).bind(...binds).all();
+
+  const page = rows.results || [];
+  const hasMore = page.length > pageSize;
+  if (hasMore) page.pop();
+  const last = page.at(-1);
 
   return json({
-    logs: (rows.results || []).map((r) => ({
+    logs: page.map((r) => ({
       id: r.id,
       actorId: r.actor_id,
       actorRole: r.actor_role,
@@ -1720,5 +1751,7 @@ export async function adminAuditLogs({ env, user }) {
       })(),
       createdAt: r.created_at,
     })),
+    nextCursor: hasMore && last ? { before: last.created_at, beforeId: last.id } : null,
+    retentionDays: 365,
   });
 }

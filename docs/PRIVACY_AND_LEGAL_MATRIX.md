@@ -19,13 +19,14 @@
 | `applications` | Track job applications & review notes | Candidate + TalentHub Admins | Configured database; cascades on user deletion | Exported; deleted when account is deleted (external employer copies cannot be recalled if forwarding is added later) |
 | `saved_jobs`, `saved_searches` | Bookmarks & job alerts | Candidate only | Configured database; cascades on user deletion | Exported & deleted with account |
 | `job_reports` | Flag suspicious/expired jobs | TalentHub Admins | Configured database; `user_id` set `NULL` on user deletion | Anonymized (`user_id = NULL`) on account deletion to preserve moderation integrity |
-| `audit_logs` | Security & moderation accountability | TalentHub Admins | Configured database; retention period still needs an operator policy | Contains actor/target identifiers, roles, action types, and limited metadata; identifiers can still be personal data and must follow the retention policy |
+| `audit_logs` | Security & moderation accountability | TalentHub Admins | Configured database; scheduled cleanup after 365 days | Contains actor/target identifiers, roles, action types, and limited metadata; identifiers can still be personal data. Admins can browse and download a JSON archive covering the retained period. |
 
 ## 3. Third-Party Processors & Transfers
 
 - **Cloudflare, Inc.** (Workers, Static Assets, Observability/Logs): Hosts application compute and serves the UI. Review its DPA and cross-border transfer terms for the chosen deployment.
 - **Neon, Inc.** (Postgres database when `DATABASE_URL` is configured): Stores account, CV, application, report, and audit data. Confirm project region, backup retention, DPA, and transfer terms. If using the optional D1 fallback, Cloudflare also stores those records.
-- **Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`): Serves `Inter` and `Plus Jakarta Sans` fonts to the browser (receives standard IP/User-Agent HTTP headers). Self-hosting fonts in `ui/public/` can eliminate this third-party request if strict data residency is required.
+- **Have I Been Pwned (Pwned Passwords range API):** Receives the first five characters of a SHA-1 digest for a password being selected, plus ordinary network request metadata. The full password and complete digest are not sent; response padding is enabled. This screening provider is used only for password creation/change.
+- **Remote fonts:** No Google Fonts request is currently configured; font assets are local/system fonts.
 - **External Job Boards** (MIFOTRA, Job in Rwanda, Save the Children, Remotive, Jobicy, Arbeitnow, RemoteOK, Himalayas, WeWorkRemotely, Working Nomads, optional ReliefWeb): TalentHub **fetches public listings server-side**; candidates only interact with third-party job sites if they click the external apply/source link.
 
 ## 4. Automated Matching Assessment
@@ -44,6 +45,8 @@
 | **Job Alerts & Messaging** | Anti-spam & electronic communications rules | Currently alerts are **in-app only** (`/dashboard`); no outbound email/SMS provider is wired | When adding email/SMS alerts, capture explicit opt-in consent and include 1-click unsubscribe | **Operator Decision Needed** |
 | **Job-Feed Licensing & Attribution** | Source terms (MIFOTRA, Job in Rwanda, Save the Children, Remotive, Jobicy, Arbeitnow, RemoteOK, Himalayas, WeWorkRemotely, Working Nomads, ReliefWeb when configured) | Public feeds/APIs used for attribution and outbound source links | MIFOTRA's `robots.txt` permits crawling; confirm terms for display/redistribution for each source before monetization; honor source attribution and robots/API rules | **Operator / Counsel Check** |
 | **Accessibility** | WCAG 2.2 AA (international benchmark; Rwanda NCPD / Kenya PWD Act 2003 / 2025) | Public job platform | Skip link, semantic landmarks, keyboard nav, contrast, form labels implemented; full screen-reader audit checklist in `docs/OPEN_ISSUES_AND_TEST_CHECKLIST.md` | **Partial (Manual Audit Needed)** |
+
+The public `/privacy` page summarizes current behavior in plain language. It is explicitly marked as an operational draft until the operator supplies the legal entity name and privacy contact and confirms hosting/backup locations and applicable jurisdictions. It is not a substitute for legal review.
 
 ## 6. Operator Decision List (Unknown Operating Facts)
 

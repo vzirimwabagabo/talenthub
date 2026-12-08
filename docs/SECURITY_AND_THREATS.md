@@ -18,6 +18,8 @@ This document describes the security controls implemented in TalentHub (`worker/
   - A matching `ADMIN_INVITE_CODE` can claim the first-admin bootstrap once. A database compare-and-set claim prevents concurrent or later reuse; subsequent admins must be promoted by an existing admin or trusted operator.
   - Production bootstrap can register a candidate then promote that exact account through the configured database, or use the first-admin invite once. Do not expose the invite in client code or reuse it for later admin creation.
 - **Admin MFA gap:** Native TOTP/WebAuthn MFA is not implemented in the zero-dependency Worker. **Production mitigation:** Place **Cloudflare Access (Zero Trust)** in front of `/admin` and `/api/admin/*` requiring MFA/SSO before requests reach the Worker.
+- **Admin sign-in route:** `/admin` displays a separate admin sign-in form, preserves server-side `requireAdmin` checks, rejects candidate accounts, and is linked from the public home navigation. This is not a second authentication factor.
+- **Compromised-password screening:** Password creation and changes check a local short blocklist and Have I Been Pwned's padded k-anonymity range API. Only the first five characters of the SHA-1 digest are sent; the complete password and hash are not. Screening fails closed if the service cannot be reached.
 
 ## 2. Authorization, Input Validation, and Headers
 
@@ -31,26 +33,26 @@ This document describes the security controls implemented in TalentHub (`worker/
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
   - `Strict-Transport-Security: max-age=31536000` on HTTPS requests (no `includeSubDomains` or preload).
-  - HTML `Content-Security-Policy`: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
+  - HTML `Content-Security-Policy`: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
   - Note: Inline `<script type="application/ld+json">` is data-only (`application/ld+json`) and is not executed by `script-src 'self'`.
-- **Rate limiting:** Best-effort per-isolate counters guard `login`, `register`, `reportJob`, and applications. Counters are ephemeral and not shared between Worker instances, so **configure Cloudflare WAF Rate Limiting Rules** in production for login, registration, reporting, and application routes.
+- **Rate limiting:** Durable Object counters guard login, registration, report, and application endpoints across Worker instances. Cloudflare WAF rules remain a useful additional edge layer.
 - **Request bodies:** JSON bodies are streamed and capped at 128 KiB; malformed/non-object JSON is rejected.
 
 ## 3. Audit Logging & Data Protection
 
 - **Audit log table (`audit_logs`):** Records `admin.job_created`, `admin.job_updated`, `admin.feeds_refreshed`, `admin.application_updated`, `admin.user_role_updated`, `admin.user_suspended`, `admin.user_reactivated`, `admin.user_deleted`, `admin.report_moderated`, `account.password_changed`, `account.exported`, and `account.deleted`.
-- **Audit reliability:** Audit writes currently fail open after the associated account/admin mutation. This must be changed to transactional or otherwise durable audit capture before audit records can be treated as a complete security trail.
+- **Audit reliability and retention:** Records are stored in the configured application database, can be browsed in pages and downloaded by an administrator, and are pruned after 365 days by scheduled cleanup. Audit writes still fail open after some associated account/admin mutations; transactional capture and independent backup/archive are required before treating them as a complete disaster-recovery trail.
 - **Log hygiene:** Passwords, raw session tokens, and full CV contents are never written to `audit_logs` or `console.error`.
 - **Dependency audit status (verified locally):**
   - Root (`package.json`): `npm audit` reported **0 vulnerabilities** (`info: 0, low: 0, moderate: 0, high: 0, critical: 0`).
-  - UI (`ui/package.json`): `npm audit` reported **28 vulnerabilities** (`9 moderate, 19 high, 0 critical`) in frontend build/dev dependencies; `ui/dist` compiles to static JS/CSS assets with zero server-side Node runtime exposure.
+  - UI (`ui/package.json`): `npm audit` reported **0 vulnerabilities** in the current dependency tree. Re-run audits continuously; a clean audit is not proof of vulnerability-free code.
 
 ## 4. Threat Scenarios & Mitigations
 
 | Threat | Mitigation in Code | Operational / Cloudflare Mitigation |
 | --- | --- | --- |
-| **Account takeover / credential stuffing** | PBKDF2 600k, 15-character minimum, login rate limit, session rotation on password change | Enable Cloudflare WAF rate limiting on `/api/auth/login`; add and maintain a breached-password blocklist |
-| **Admin compromise** | No default admin signup, `requireAdmin` on all admin routes, audit logs, session revocation on demotion | Enforce **Cloudflare Access** (MFA) on `/admin` and `/api/admin/*` |
+| **Account takeover / credential stuffing** | PBKDF2 600k, 15-character minimum, breached-password screening, shared login limits, session rotation on password change | Add Cloudflare WAF limits and monitor login anomalies |
+| **Admin compromise** | No default admin signup, separate `/admin` sign-in, `requireAdmin` on all admin routes, audit logs, session revocation on demotion | Enforce **Cloudflare Access** (MFA) on `/admin` and `/api/admin/*` |
 | **Malicious or scam job feeds** | `stripHtml()`, `edited_by_admin` protection, user `POST /api/jobs/:id/report`, anti-fee warning | Admin moderation queue (`/api/admin/reports`) & source vetting |
 | **Stale / expired listings** | 60-day global / 365-day Rwanda expiry, `noindex` on inactive job pages, `staleFeed` health signal | Monitor `GET /api/health` (`staleFeed: true` alerts) |
 | **Scraping / API abuse** | Pagination capped (`pageSize <= 50`), no bulk CV/user public endpoints | Cloudflare Bot Fight Mode / WAF rate limits on `/api/jobs` |

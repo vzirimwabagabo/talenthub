@@ -33,6 +33,7 @@ import {
   type AdminUser,
   type Application,
   type AuditLogEntry,
+  type AuditCursor,
   type JobReport,
   type Job,
   type Overview,
@@ -101,6 +102,9 @@ export default function Admin() {
   const [reportFilter, setReportFilter] = useState("open");
   const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[] | null>(null);
+  const [auditCursor, setAuditCursor] = useState<AuditCursor | null>(null);
+  const [loadingAuditMore, setLoadingAuditMore] = useState(false);
+  const [exportingAudit, setExportingAudit] = useState(false);
 
   function loadOverview() {
     getAdminOverview()
@@ -149,11 +153,56 @@ export default function Admin() {
 
   function loadAuditLogs() {
     getAdminAuditLogs()
-      .then((result) => setAuditLogs(result.logs))
+      .then((result) => {
+        setAuditLogs(result.logs);
+        setAuditCursor(result.nextCursor);
+      })
       .catch((err: Error) => {
         setAuditLogs([]);
+        setAuditCursor(null);
         toast.error(err.message);
       });
+  }
+
+  async function loadOlderAuditLogs() {
+    if (!auditCursor || loadingAuditMore) return;
+    setLoadingAuditMore(true);
+    try {
+      const result = await getAdminAuditLogs(auditCursor);
+      setAuditLogs((current) => [...(current || []), ...result.logs]);
+      setAuditCursor(result.nextCursor);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not load older audit records.");
+    } finally {
+      setLoadingAuditMore(false);
+    }
+  }
+
+  async function exportAuditArchive() {
+    setExportingAudit(true);
+    try {
+      const logs: AuditLogEntry[] = [];
+      let cursor: AuditCursor | undefined;
+      do {
+        const page = await getAdminAuditLogs(cursor);
+        logs.push(...page.logs);
+        if (logs.length > 50_000) throw new Error("Archive is larger than the safe browser export limit. Use the database backup instead.");
+        cursor = page.nextCursor || undefined;
+      } while (cursor);
+
+      const archive = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), retentionDays: 365, logs }, null, 2)], { type: "application/json" });
+      const href = URL.createObjectURL(archive);
+      const anchor = document.createElement("a");
+      anchor.href = href;
+      anchor.download = `talenthub-audit-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+      toast.success(`Exported ${logs.length} audit records.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not export audit records.");
+    } finally {
+      setExportingAudit(false);
+    }
   }
 
   useEffect(() => {
@@ -984,9 +1033,9 @@ export default function Admin() {
 
       {tab === "audit" && (
         <Card className="mt-6 overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-            <div><h2 className="font-display text-base font-semibold text-slate-900">Administrator activity</h2><p className="mt-1 text-xs text-slate-500">Latest 100 security and moderation events.</p></div>
-            <Button variant="ghost" size="sm" onClick={loadAuditLogs}>Reload</Button>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <div><h2 className="font-display text-base font-semibold text-slate-900">Administrator activity</h2><p className="mt-1 text-xs text-slate-500">Records are kept for one year. Exports may contain account identifiers; store them in a private, approved location.</p></div>
+            <div className="flex gap-2"><Button variant="ghost" size="sm" loading={exportingAudit} onClick={exportAuditArchive}>Download 1-year archive</Button><Button variant="ghost" size="sm" onClick={loadAuditLogs}>Reload</Button></div>
           </div>
           {auditLogs === null ? <div className="space-y-3 p-5">{Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="h-12" />)}</div>
             : auditLogs.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">No audit events recorded yet.</p>
@@ -996,6 +1045,7 @@ export default function Admin() {
                   <time className="shrink-0 text-xs text-slate-400" dateTime={entry.createdAt}>{formatDate(entry.createdAt)} · {timeAgo(entry.createdAt)}</time>
                 </div>
               ))}</div>}
+          {auditCursor && <div className="border-t border-slate-100 p-4 text-center"><Button variant="secondary" size="sm" loading={loadingAuditMore} onClick={loadOlderAuditLogs}>Load older records</Button></div>}
         </Card>
       )}
     </div>

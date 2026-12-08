@@ -4,13 +4,14 @@ import { ArrowRight, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
+import { safeInternalPath } from "@/lib/navigation";
 import { Button, Card, Field, Input } from "@/components/ui";
 
 export default function Register() {
   const { register } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const next = searchParams.get("next") || "/dashboard";
+  const next = safeInternalPath(searchParams.get("next") || "/dashboard");
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");

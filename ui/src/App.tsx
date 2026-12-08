@@ -14,6 +14,7 @@ import Profile from "@/pages/Profile";
 import Admin from "@/pages/Admin";
 import NotFound from "@/pages/NotFound";
 import Resources from "@/pages/Resources";
+import Privacy from "@/pages/Privacy";
 import { AuthProvider, useAuth } from "@/lib/auth";
 
 function ScrollToTop() {
@@ -37,6 +38,7 @@ function Protected({ children, adminOnly = false }: { children: ReactNode; admin
   }
 
   if (!user) {
+    if (adminOnly) return <Login adminOnly />;
     return (
       <Navigate
         to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
@@ -45,7 +47,7 @@ function Protected({ children, adminOnly = false }: { children: ReactNode; admin
     );
   }
 
-  if (adminOnly && !isAdmin) return <Navigate to="/dashboard" replace />;
+  if (adminOnly && !isAdmin) return <Navigate to="/" replace />;
 
   return <>{children}</>;
 }
@@ -62,6 +64,7 @@ export default function App() {
             <Route path="jobs" element={<Jobs />} />
             <Route path="jobs/:id" element={<JobDetail />} />
             <Route path="resources" element={<Resources />} />
+            <Route path="privacy" element={<Privacy />} />
             <Route path="login" element={<Login />} />
             <Route path="register" element={<Register />} />
             <Route

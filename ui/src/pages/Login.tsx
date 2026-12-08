@@ -3,13 +3,15 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, LockKeyhole } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
+import { safeInternalPath } from "@/lib/navigation";
 import { Button, Card, Field, Input } from "@/components/ui";
 
-export default function Login() {
-  const { login } = useAuth();
+export default function Login({ adminOnly = false }: { adminOnly?: boolean }) {
+  const { login, logout } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const next = searchParams.get("next") || "/dashboard";
+  const requestedNext = searchParams.get("next") || "/dashboard";
+  const next = adminOnly ? "/admin" : safeInternalPath(requestedNext, "/dashboard");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -21,7 +23,12 @@ export default function Login() {
     setLoading(true);
     setError(null);
     try {
-      await login(email.trim(), password);
+      const user = await login(email.trim(), password);
+      if (adminOnly && user.role !== "admin") {
+        await logout();
+        setError("This account does not have administrator access.");
+        return;
+      }
       navigate(next, { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign in failed. Try again.");
@@ -37,10 +44,12 @@ export default function Login() {
           <LockKeyhole className="h-5 w-5" />
         </span>
         <h1 className="mt-4 font-display text-2xl font-extrabold tracking-tight text-slate-900">
-          Welcome back
+          {adminOnly ? "Administrator sign in" : "Welcome back"}
         </h1>
         <p className="mt-1.5 text-sm text-slate-600">
-          Sign in to apply, save roles and track your applications.
+          {adminOnly
+            ? "Sign in with an administrator account to manage TalentHub."
+            : "Sign in to apply, save roles and track your applications."}
         </p>
       </div>
 
@@ -78,15 +87,19 @@ export default function Login() {
           </Button>
         </form>
 
-        <p className="mt-5 text-center text-sm text-slate-600">
-          New here?{" "}
-          <Link
-            to={`/register${next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : ""}`}
-            className="font-semibold text-brand-600 hover:text-brand-700"
-          >
-            Create an account
-          </Link>
-        </p>
+        {adminOnly ? (
+          <p className="mt-5 text-center text-sm text-slate-600"><Link to="/" className="font-semibold text-brand-600 hover:text-brand-700">Return to TalentHub</Link></p>
+        ) : (
+          <p className="mt-5 text-center text-sm text-slate-600">
+            New here?{" "}
+            <Link
+              to={`/register${next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : ""}`}
+              className="font-semibold text-brand-600 hover:text-brand-700"
+            >
+              Create an account
+            </Link>
+          </p>
+        )}
       </Card>
     </div>
   );

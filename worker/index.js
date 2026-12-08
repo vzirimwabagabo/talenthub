@@ -319,7 +319,15 @@ export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(
       ensureSchema(env)
-        .then(() => refreshJobs(env))
+        .then(async () => {
+          const auditCutoff = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString();
+          try {
+            await env.DB.prepare('DELETE FROM audit_logs WHERE created_at < ?').bind(auditCutoff).run();
+          } catch (error) {
+            console.error('Scheduled audit retention cleanup failed', error?.message || error);
+          }
+          await refreshJobs(env);
+        })
         .catch((error) => console.error('Scheduled job refresh failed', error))
     );
   },

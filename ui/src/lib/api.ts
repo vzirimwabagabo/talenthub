@@ -359,7 +359,17 @@ export const updateAdminReport = (
   input: { status: string; moderatorNote?: string; closeJob?: boolean }
 ) => post<{ ok: boolean; status: string; closedJob: boolean }>(`/admin/reports/${encodeURIComponent(id)}`, input, "PATCH");
 
-export const getAdminAuditLogs = () => request<{ logs: AuditLogEntry[] }>("/admin/audit");
+export type AuditCursor = { before: string; beforeId: string };
+export type AdminAuditPage = { logs: AuditLogEntry[]; nextCursor: AuditCursor | null; retentionDays: number };
+
+export const getAdminAuditLogs = (cursor?: AuditCursor) => {
+  const params = new URLSearchParams({ pageSize: "100" });
+  if (cursor) {
+    params.set("before", cursor.before);
+    params.set("beforeId", cursor.beforeId);
+  }
+  return request<AdminAuditPage>(`/admin/audit?${params.toString()}`);
+};
 
 export const getAdminOverview = () => request<Overview>("/admin/overview");
 
