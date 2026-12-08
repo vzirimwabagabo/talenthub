@@ -13,6 +13,7 @@ const SOURCE_LABEL: Record<string, string> = {
   weworkremotely: "WeWorkRemotely",
   workingnomads: "Working Nomads",
   reliefweb: "ReliefWeb",
+  mifotra: "MIFOTRA",
   mucuruzi: "Mucuruzi (Rwanda)",
   jobinrwanda: "JobInRwanda",
   ngojobsafrica: "NGO Jobs Africa",
@@ -101,7 +102,7 @@ export default function JobCard({
         </Badge>
         <span className="inline-flex items-center gap-1">
           <MapPin className="h-3.5 w-3.5 text-slate-400" />
-          {truncate(job.location || job.country || "Worldwide", 28)}
+          {truncate(job.location || job.country || "Location not specified", 28)}
         </span>
         {job.employmentType && <span className="capitalize text-slate-500">{job.employmentType}</span>}
       </div>
@@ -136,19 +137,24 @@ export default function JobCard({
 
       <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-400">
         <span>
-          {timeAgo(job.postedAt)}
+          {job.postedAt ? timeAgo(job.postedAt) : "Posting date not provided"}
           {job.expiresAt ? (
             <span className="ml-1.5 font-medium text-peach-700">
               · Closes {new Date(job.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
             </span>
           ) : (
-            <span className="ml-1.5 text-slate-400">· Open until filled</span>
+            <span className="ml-1.5 text-slate-400">· No deadline stated</span>
           )}
         </span>
         <div className="flex items-center gap-3">
           <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-            {SOURCE_LABEL[job.source] ?? job.source}
+            {job.sourceName || SOURCE_LABEL[job.source] || job.source}
           </span>
+          {job.sourceVerifiedAt && (
+            <span className="text-[11px] text-slate-400" title={`Last seen in source ${new Date(job.sourceVerifiedAt).toLocaleString()}`}>
+              Checked {timeAgo(job.sourceVerifiedAt)}
+            </span>
+          )}
           <span className="text-xs font-semibold text-brand-600">View role →</span>
         </div>
       </div>

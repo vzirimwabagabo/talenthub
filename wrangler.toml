@@ -1,5 +1,6 @@
 name = "talent-hub"
 main = "worker/index.js"
+workers_dev = true
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
 
@@ -7,6 +8,15 @@ compatibility_flags = ["nodejs_compat"]
 directory = "./ui/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+run_worker_first = ["/", "/jobs*", "/login", "/register", "/dashboard*", "/profile*", "/saved*", "/admin*", "/resources*", "/api/*", "/robots.txt", "/sitemap.xml"]
+
+[[durable_objects.bindings]]
+name = "AUTH_RATE_LIMITER"
+class_name = "AuthRateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AuthRateLimiter"]
 
 # Neon Serverless Postgres is configured via the `DATABASE_URL` secret.
 # Optional D1 fallback (replace database_id with a real D1 ID if using D1 instead of Neon):
@@ -22,9 +32,10 @@ crons = ["0 */2 * * *"]
 enabled = true
 
 [vars]
-# Optional: set a code that allows a trusted teammate to register as admin while
-# an admin already exists. Leave unset to disable self-serve admin signup.
+# Optional secret: one-time code for first-admin bootstrap only. It cannot add later admins.
 # ADMIN_INVITE_CODE = ""
 # Optional: register a free appname at https://apidoc.reliefweb.int/#appname
 # to enable live Rwanda & East Africa humanitarian/NGO/UN job feeds.
 # RELIEFWEB_APPNAME = ""
+# Optional reviewed direct employer boards. Only Greenhouse, Lever, and Ashby APIs are allowed.
+# EMPLOYER_JOB_BOARDS = '[{"provider":"greenhouse","slug":"example","companyName":"Example Employer"}]'

@@ -90,11 +90,12 @@ export default function Register() {
               placeholder="Frontend developer"
             />
           </Field>
-          <Field label="Password" hint="At least 8 characters." required>
+          <Field label="Password" hint="At least 15 characters." required>
             <Input
               type="password"
+              minLength={15}
+              maxLength={200}
               required
-              minLength={8}
               autoComplete="new-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}

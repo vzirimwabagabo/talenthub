@@ -4,7 +4,7 @@ import { neon } from '@neondatabase/serverless';
 // Uses Neon Postgres (@neondatabase/serverless) when DATABASE_URL is configured,
 // and falls back to Cloudflare D1 (env.DB) otherwise.
 
-const SCHEMA_VERSION = '4';
+const SCHEMA_VERSION = '6';
 
 const D1_DDL = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -13,6 +13,7 @@ const D1_DDL = [
     password_hash TEXT NOT NULL,
     name TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'candidate',
+    is_active INTEGER NOT NULL DEFAULT 1,
     headline TEXT NOT NULL DEFAULT '',
     bio TEXT NOT NULL DEFAULT '',
     location TEXT NOT NULL DEFAULT '',
@@ -53,6 +54,11 @@ const D1_DDL = [
     search_text TEXT,
     posted_at TEXT,
     expires_at TEXT,
+    source_verified_at TEXT,
+    source_name TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT 'aggregator',
+    eligible_countries TEXT NOT NULL DEFAULT '[]',
+    eligibility_note TEXT NOT NULL DEFAULT '',
     posted_by TEXT,
     edited_by_admin INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
@@ -116,6 +122,7 @@ const D1_DDL = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_active_posted ON jobs (is_active, posted_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_expires ON jobs (expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_jobs_verified ON jobs (source_verified_at)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs (source)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_category ON jobs (category)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_work_mode ON jobs (work_mode)`,
@@ -139,6 +146,7 @@ function translateSqlForPg(rawSql) {
     .replace(/date\('now',\s*'-60 days'\)/gi, "(NOW() - INTERVAL '60 days')::date")
     .replace(/date\('now',\s*'-365 days'\)/gi, "(NOW() - INTERVAL '365 days')::date")
     .replace(/datetime\('now',\s*'-1 day'\)/gi, "(NOW() - INTERVAL '1 day')")
+    .replace(/datetime\('now',\s*'-3 days'\)/gi, "(NOW() - INTERVAL '3 days')")
     .replace(/datetime\('now',\s*'-7 days'\)/gi, "(NOW() - INTERVAL '7 days')")
     .replace(/datetime\('now',\s*'-30 days'\)/gi, "(NOW() - INTERVAL '30 days')")
     .replace(/datetime\('now',\s*'-60 days'\)/gi, "(NOW() - INTERVAL '60 days')")
@@ -219,9 +227,29 @@ export async function ensureSchema(env) {
   if (schemaReady) return;
 
   if (env.DB?.isPostgres) {
+    // Fresh Worker isolates currently start with an empty in-memory flag. Check
+    // the persisted schema version before replaying every idempotent DDL query.
+    // On an initialized database this keeps cold-isolate startup to one query.
+    const version = await env.DB.prepare(
+      `SELECT value FROM meta WHERE key = 'schema_version'`
+    ).first().catch(() => null);
+    if (version?.value === SCHEMA_VERSION) {
+      schemaReady = true;
+      return;
+    }
+
     for (const stmt of PG_DDL) {
       if (stmt.startsWith('CREATE INDEX') && stmt.includes('idx_jobs_expires')) {
         await env.DB.prepare(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS expires_at TEXT`).run();
+      }
+      if (stmt.startsWith('CREATE INDEX') && stmt.includes('idx_jobs_expires')) {
+        await env.DB.prepare(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1`).run();
+        await env.DB.prepare(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS source_verified_at TEXT`).run();
+        await env.DB.prepare(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS source_name TEXT NOT NULL DEFAULT ''`).run();
+        await env.DB.prepare(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'aggregator'`).run();
+        await env.DB.prepare(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS eligible_countries TEXT NOT NULL DEFAULT '[]'`).run();
+        await env.DB.prepare(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS eligibility_note TEXT NOT NULL DEFAULT ''`).run();
+        await env.DB.prepare(`UPDATE jobs SET source_name = source WHERE source_name = ''`).run();
       }
       await env.DB.prepare(stmt).run();
     }
@@ -252,16 +280,25 @@ export async function ensureSchema(env) {
     if (!jobNames.has('refugee_tags')) alters.push(`ALTER TABLE jobs ADD COLUMN refugee_tags TEXT NOT NULL DEFAULT '[]'`);
     if (!jobNames.has('edited_by_admin')) alters.push(`ALTER TABLE jobs ADD COLUMN edited_by_admin INTEGER NOT NULL DEFAULT 0`);
     if (!jobNames.has('expires_at')) alters.push(`ALTER TABLE jobs ADD COLUMN expires_at TEXT`);
+    if (!jobNames.has('source_verified_at')) alters.push(`ALTER TABLE jobs ADD COLUMN source_verified_at TEXT`);
+    if (!jobNames.has('source_name')) alters.push(`ALTER TABLE jobs ADD COLUMN source_name TEXT NOT NULL DEFAULT ''`);
+    if (!jobNames.has('source_type')) alters.push(`ALTER TABLE jobs ADD COLUMN source_type TEXT NOT NULL DEFAULT 'aggregator'`);
+    if (!jobNames.has('eligible_countries')) alters.push(`ALTER TABLE jobs ADD COLUMN eligible_countries TEXT NOT NULL DEFAULT '[]'`);
+    if (!jobNames.has('eligibility_note')) alters.push(`ALTER TABLE jobs ADD COLUMN eligibility_note TEXT NOT NULL DEFAULT ''`);
 
     const userCols = await env.DB.prepare(`PRAGMA table_info(users)`).all();
     const userNames = new Set((userCols.results || []).map((col) => col.name));
     if (userNames.size > 0) {
+      if (!userNames.has('is_active')) alters.push(`ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1`);
       if (!userNames.has('languages')) alters.push(`ALTER TABLE users ADD COLUMN languages TEXT NOT NULL DEFAULT ''`);
       if (!userNames.has('cv_data')) alters.push(`ALTER TABLE users ADD COLUMN cv_data TEXT NOT NULL DEFAULT ''`);
     }
 
     for (const stmt of alters) {
       await env.DB.prepare(stmt).run();
+    }
+    if (alters.length > 0) {
+      await env.DB.prepare(`UPDATE jobs SET source_name = source WHERE source_name = ''`).run();
     }
     if (version?.value === '1') {
       await env.DB.prepare(

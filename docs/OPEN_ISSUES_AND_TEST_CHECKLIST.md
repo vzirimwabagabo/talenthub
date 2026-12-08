@@ -1,45 +1,45 @@
-# Open Issues, Launch Blockers & Verification Checklist
+# Launch Readiness: Remaining Work
 
-## 1. Prioritized Open Issues
+The completed fixes below were deployed and verified as recorded. Remaining items still need operator or product work; this document is not a compliance certificate.
 
-### Launch Blockers (Must Complete Before Public Production Launch)
-1. **Operator Admin Bootstrap & Cloudflare Access MFA:** Set up Cloudflare Access (Zero Trust) with MFA in front of `/admin` and `/api/admin/*`, and promote the first operator account via `wrangler d1 execute` (leaving `ALLOW_FIRST_USER_ADMIN` unset).
-2. **Cloudflare WAF Rate Limiting:** Configure WAF rate-limiting rules on `/api/auth/login`, `/api/auth/register`, `/api/jobs/*/report`, and `/api/jobs/*/apply` so brute-force protection works globally across all edge POPs (supplementing the per-isolate counters in `worker/api.js`).
-3. **Custom Domain TLS & Search Console Verification:** Bind the `.me` subdomain in Cloudflare Workers, verify DNS `TXT` in Google Search Console, and submit `/sitemap.xml`.
-4. **Privacy Notice & Legal Counsel Confirmation:** Confirm operator legal entity, target countries, and D1 cross-border transfer disclosures with local counsel (Rwanda NCSA Law No. 058/2021; Kenya ODPC DPA 2019).
+## 1. Resolved in Code
 
-### Operator Decisions Required
-1. **ReliefWeb Integration:** Register a free `appname` at `https://apidoc.reliefweb.int/#appname` and set `RELIEFWEB_APPNAME` in production secrets to unlock UN/NGO/humanitarian jobs across Rwanda and East Africa.
-2. **Email / SMS Alert Delivery:** Decide whether to keep Saved Job Alerts in-app only (zero third-party email PII transfer) or integrate a transactional email provider with explicit opt-in & unsubscribe.
-3. **Self-Hosted Fonts:** Decide whether to bundle `Inter` and `Plus Jakarta Sans` locally in `ui/public/fonts/` to eliminate requests to `fonts.googleapis.com`.
+- First-admin bootstrap is an atomic, database-backed one-time claim; invite codes cannot promote later signups.
+- Mutation CSRF checks compare full origins and reject requests without a valid `Origin`, `Referer`, or same-origin Fetch Metadata signal.
+- API JSON request bodies are streamed with a 128 KiB limit; malformed JSON and non-object values are rejected.
+- New passwords require 15 characters, use PBKDF2-HMAC-SHA-256 at 600,000 iterations, and older hashes upgrade after successful login.
+- Password hashing uses Node's supported crypto PBKDF2 implementation on Cloudflare Workers; Web Crypto rejects this app's 600,000-iteration setting.
+- HTTPS responses set HSTS; security-sensitive mutations use application-level rate limits.
+- Login, registration, application, and job-report limits use a per-identity SQLite Durable Object counter shared across Worker isolates and locations.
+- The jobs catalogue filter column now has a zero minimum width so long native-select options cannot force mobile page overflow.
+- The mutating API smoke suite now requires `TH_ALLOW_MUTATING_TESTS=true`, including for localhost, to reduce the risk of running it against a real database.
+- JobPosting markup now uses the source publication date and full description, and is omitted when no source publication date exists.
+- MIFOTRA's public open-advertisements API is imported. The Worker decodes its deflate-wrapped response, excludes internal-only and expired roles, preserves public deadlines, and links to the official application page.
+- Job in Rwanda ingestion excludes procurement notices, including supply/delivery Terms of Reference, from the vacancy catalogue.
+- GitHub Actions CI runs type checking, all six unit-test scripts, and the production build on pushes to `main` and pull requests.
 
-### Later Enhancements
-1. **Admin UI Tabs for Reports & Audit Logs:** Backend endpoints `GET /api/admin/reports`, `PATCH /api/admin/reports/:id`, and `GET /api/admin/audit` are live and tested; add dedicated UI tabs in `ui/src/pages/Admin.tsx` for one-click visual moderation in addition to API access.
-2. **Multilingual UI Localization:** Add full UI translations for French, Kinyarwanda, and Swahili with human review for safety-critical eligibility and privacy notices.
-3. **UI Build Dependency Upgrades:** Monitor Vite/Rollup/Tailwind major upgrades to clear the 28 dev/build-time `npm audit` advisories in `ui/`.
+## 2. Production Operator Work Still Required
 
----
+1. **Admin MFA and route protection:** Configure Cloudflare Access to require MFA for `/admin` and `/api/admin/*`. Verify custom-domain and `workers.dev` reachability; disable `workers.dev` if it provides a path around the policy. Native account MFA is not implemented in the app.
+2. **Admin bootstrap:** The configured Neon database has four administrator accounts, so first-admin bootstrap is not needed; `ADMIN_INVITE_CODE` is intentionally absent. Keep new admin grants under an existing administrator/operator process.
+3. **Edge rate limiting:** Consider Cloudflare WAF rate-limiting rules as an additional edge layer. Application-level Durable Object limits now provide shared enforcement inside the Worker.
+4. **Public privacy notice and terms:** Publish user-facing privacy and terms pages after confirming operator identity, purposes/legal bases, contact and rights request channel, hosting/backup locations, processors, cross-border transfer basis, and retention periods. The internal matrix in `docs/PRIVACY_AND_LEGAL_MATRIX.md` is not a public notice.
+5. **Jurisdiction review:** Ask qualified Rwanda/Kenya counsel or the relevant regulator to confirm applicable registrations, data residency/transfer requirements, and breach process for the actual operating entity and hosting regions. Repository review cannot establish legal applicability.
+6. **Audit durability and retention:** Audit insertion errors are currently logged and swallowed after sensitive actions. Make sensitive mutations and audit writes atomic/durable, restrict audit access, and set an approved retention/deletion schedule before relying on the logs.
+7. **Password blocklist:** Add a maintained compromised/common-password blocklist. The 15-character minimum does not itself meet that control.
+8. **Password recovery:** Implement an email-based reset flow with expiring, single-use tokens and configure delivery. The app currently has no forgot-password page or email delivery service.
+9. **Accessibility:** Complete manual WCAG 2.2 AA screen-reader, contrast, zoom, and keyboard checks; 375px mobile overflow was resolved and verified, with broader device coverage still needed.
+10. **Dependency advisories:** CI is in place. Root and UI `npm audit` both report zero vulnerabilities after updating Vite/React Router and removing unused Zod/form-resolver and typography dependencies.
+11. **Domain and indexing:** Bind the production custom domain, verify TLS, verify Google Search Console ownership, and submit `/sitemap.xml`. Confirm source terms allow each feed's display and linking.
 
-## 2. Automated Verification Status (Observed)
+## 3. Further Operator Choices
 
-| Check | Command | Outcome | Notes |
-| --- | --- | --- | --- |
-| TypeScript check | `npm run check` | **Passed** (0 errors) | Verified after final code changes |
-| Production build | `npm run build` | **Passed** | Built `ui/dist` (348.53 kB JS, 33.08 kB CSS) and `dist/worker.js` (100.6 kB) |
-| End-to-end API, Security & SEO suite | `node scripts/smoke-test.mjs` | **68 passed, 0 failed** | Covers auth, IDOR/role checks, CSRF origin check, session rotation/revocation, CV builder apply, language matching, alerts, job reports, audit logs, account export/delete, `robots.txt`, `sitemap.xml`, `noindex`, canonical + `JobPosting` JSON-LD |
-| Root dependency audit | `npm audit` | **0 vulnerabilities** | Clean |
-| UI dependency audit | `cd ui && npm audit` | **28 dev/build advisories** | 9 moderate, 19 high, 0 critical (build tooling only) |
+- Set an audit-log retention period based on the approved purpose and legal obligations.
+- Decide whether to configure ReliefWeb API credentials, email/SMS alerts, and self-hosted fonts.
+- Decide which supported countries and languages are in scope and reflect that in the published privacy notice and user-facing eligibility language.
 
----
+## 4. Manual Verification Record
 
-## 3. Manual WCAG 2.2 AA & Mobile Verification Checklist
+On 2026-12-04, the production Worker was deployed with Durable Object rate limits, asset security headers, faster schema readiness, and the PBKDF2 runtime compatibility fix. The live logs identified Web Crypto's 100,000-iteration ceiling as the registration failure. Password hash test passed (1/1), rate-limit tests passed (4/4), signup validation tests passed (5/5), schema readiness passed (1/1), UI typecheck passed, and production build completed. Live read-only API QA passed (21/21) with no request over two seconds. At a 375px viewport the jobs document width matched its content viewport, no elements overflowed, and no browser console errors were present. The mutating smoke suite refuses to run without explicit opt-in. A read-only lookup found four administrator accounts in the configured Neon database; neither `vzirimwabgabo0@gmail.com` nor `vzirimwabgabo1@gmail.com` has an account there. Account recovery cannot be used because the app has no reset flow or mail provider. Authenticated flows remain unverified until the user retries registration after this deployment.
 
-Human testers should verify the following on mobile (360px width) and desktop with keyboard-only navigation and a screen reader (NVDA / VoiceOver / TalkBack):
-
-- [ ] **Skip Link & Landmarks:** Press `Tab` on page load → "Skip to main content" link becomes visible and moves focus to `#main-content`.
-- [ ] **Keyboard Navigation:** All nav links, filter pills, job cards, CV builder Add/Remove buttons, Report Listing form, and Data & Privacy controls are reachable via `Tab` / `Shift+Tab` with visible focus rings.
-- [ ] **Form Labels & Errors:** Every input has an explicit visible label; error banners use `role="alert"` and descriptive plain-language messages.
-- [ ] **Color Contrast:** Deep Teal (`#23535B`) on white, white on Deep Teal, and Warm Peach (`#F2A388`) with `#1E464E` text meet >= 4.5:1 contrast.
-- [ ] **Mobile Responsiveness:** Browse `/`, `/jobs`, `/jobs/:id`, `/profile`, `/dashboard`, and `/admin` at `360px` width without horizontal overflow.
-- [ ] **Print-to-PDF CV:** Click **Download / Print PDF** on `/profile` and confirm only `.cv-print-sheet` appears in print preview.
-- [ ] **Low-Bandwidth Check:** Test `/jobs` under Chrome DevTools "Slow 3G" throttling; verify skeleton loaders appear and filter changes remain responsive.
+On 2026-12-08, Worker version `137b7b15-6ab6-452f-ba5d-f2f77c6eb3cf` was deployed with the MIFOTRA importer, source display, and Job in Rwanda procurement filter. The correct public hostname is `talent-hub.vzirimwabgabo0.workers.dev`; an earlier shared link omitted an `a` from the account subdomain. Production read-only API QA passed (21/21); the initial health and SQL-shaped search requests were slightly over the 2-second target at 2.1s and 2.5s. The production Rwanda API returned 32 MIFOTRA public vacancies, all labeled government-direct, with no procurement-style listings in that source. Six local test suites passed (24 tests); type checking, production build, and both root/UI dependency audits passed. CI also runs these checks automatically.

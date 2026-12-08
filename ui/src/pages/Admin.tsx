@@ -2,27 +2,38 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   BriefcaseBusiness,
+  ClipboardList,
   FileText,
   FolderPlus,
+  Pause,
+  Play,
   RefreshCw,
   Search,
   Send,
   ShieldCheck,
+  ScrollText,
   Users,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   createAdminJob,
+  deleteAdminUser,
   getAdminApplications,
   getAdminJobs,
   getAdminOverview,
+  getAdminAuditLogs,
+  getAdminReports,
   getAdminUsers,
   refreshJobs,
   updateAdminApplication,
   updateAdminJob,
+  updateAdminReport,
   updateAdminUser,
   type AdminUser,
   type Application,
+  type AuditLogEntry,
+  type JobReport,
   type Job,
   type Overview,
 } from "@/lib/api";
@@ -41,13 +52,15 @@ import {
 } from "@/components/ui";
 import { formatDate, timeAgo } from "@/lib/format";
 
-type Tab = "overview" | "jobs" | "applications" | "users";
+type Tab = "overview" | "jobs" | "applications" | "users" | "reports" | "audit";
 
 const TABS: { id: Tab; label: string; icon: typeof Users }[] = [
   { id: "overview", label: "Overview", icon: ShieldCheck },
   { id: "jobs", label: "Jobs", icon: BriefcaseBusiness },
   { id: "applications", label: "Applications", icon: FileText },
   { id: "users", label: "People", icon: Users },
+  { id: "reports", label: "Reports", icon: ClipboardList },
+  { id: "audit", label: "Audit log", icon: ScrollText },
 ];
 
 const emptyJobForm = {
@@ -84,6 +97,10 @@ export default function Admin() {
   const [notes, setNotes] = useState<Record<string, string>>({});
 
   const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [reports, setReports] = useState<JobReport[] | null>(null);
+  const [reportFilter, setReportFilter] = useState("open");
+  const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[] | null>(null);
 
   function loadOverview() {
     getAdminOverview()
@@ -121,6 +138,24 @@ export default function Admin() {
       });
   }
 
+  function loadReports(status = reportFilter) {
+    getAdminReports(status)
+      .then((result) => setReports(result.reports))
+      .catch((err: Error) => {
+        setReports([]);
+        toast.error(err.message);
+      });
+  }
+
+  function loadAuditLogs() {
+    getAdminAuditLogs()
+      .then((result) => setAuditLogs(result.logs))
+      .catch((err: Error) => {
+        setAuditLogs([]);
+        toast.error(err.message);
+      });
+  }
+
   useEffect(() => {
     loadOverview();
   }, []);
@@ -129,6 +164,8 @@ export default function Admin() {
     if (tab === "jobs") loadJobs();
     if (tab === "applications") loadApplications();
     if (tab === "users") loadUsers();
+    if (tab === "reports") loadReports();
+    if (tab === "audit") loadAuditLogs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
@@ -211,11 +248,54 @@ export default function Admin() {
 
   async function changeRole(person: AdminUser, role: "candidate" | "admin") {
     try {
-      await updateAdminUser(person.id, role);
+      await updateAdminUser(person.id, { role });
       setUsers((current) =>
         (current ?? []).map((item) => (item.id === person.id ? { ...item, role } : item))
       );
       toast.success(`${person.name} is now ${role === "admin" ? "an administrator" : "a member"}.`);
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  }
+
+  async function toggleUserStatus(person: AdminUser) {
+    const isActive = !person.isActive;
+    if (!isActive && !window.confirm(`Suspend ${person.name}? They will be signed out and cannot sign in until reactivated.`)) return;
+    try {
+      await updateAdminUser(person.id, { isActive });
+      setUsers((current) =>
+        (current ?? []).map((item) => (item.id === person.id ? { ...item, isActive } : item))
+      );
+      toast.success(isActive ? `${person.name} has been reactivated.` : `${person.name} has been suspended.`);
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  }
+
+  async function removeUser(person: AdminUser) {
+    const confirmed = window.confirm(
+      `Permanently delete ${person.name} (${person.email})? Their profile, saved jobs, and applications will also be removed. This cannot be undone.`
+    );
+    if (!confirmed) return;
+    try {
+      await deleteAdminUser(person.id);
+      setUsers((current) => (current ?? []).filter((item) => item.id !== person.id));
+      toast.success(`${person.name} has been deleted.`);
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  }
+
+  async function moderateReport(report: JobReport, status: string, closeJob = false) {
+    try {
+      await updateAdminReport(report.id, {
+        status,
+        moderatorNote: reportNotes[report.id] ?? report.moderatorNote,
+        closeJob,
+      });
+      toast.success(closeJob ? "Report reviewed and job closed." : "Report status updated.");
+      loadReports();
+      loadOverview();
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -779,18 +859,20 @@ export default function Admin() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-sm">
+              <table className="w-full min-w-[900px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-5 py-3 font-medium">Person</th>
                     <th className="px-5 py-3 font-medium">Applications</th>
                     <th className="px-5 py-3 font-medium">Joined</th>
                     <th className="px-5 py-3 font-medium text-right">Role</th>
+                    <th className="px-5 py-3 font-medium">Status</th>
+                    <th className="px-5 py-3 font-medium text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {users.map((person) => (
-                    <tr key={person.id}>
+                    <tr key={person.id} className={!person.isActive ? "bg-slate-50/70" : undefined}>
                       <td className="px-5 py-3">
                         <p className="font-medium text-slate-900">
                           {person.name}
@@ -818,12 +900,102 @@ export default function Admin() {
                           </Select>
                         )}
                       </td>
+                      <td className="px-5 py-3">
+                        <Badge tone={person.isActive ? "green" : "rose"}>
+                          {person.isActive ? "Active" : "Suspended"}
+                        </Badge>
+                      </td>
+                      <td className="px-5 py-3">
+                        {person.id === user?.id ? (
+                          <span className="block text-right text-xs text-slate-400">Current account</span>
+                        ) : (
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => toggleUserStatus(person)}
+                              aria-label={person.isActive ? `Suspend ${person.name}` : `Reactivate ${person.name}`}
+                            >
+                              {person.isActive ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                              {person.isActive ? "Suspend" : "Reactivate"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() => removeUser(person)}
+                              aria-label={`Delete ${person.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" /> Delete
+                            </Button>
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+        </Card>
+      )}
+
+      {tab === "reports" && (
+        <div className="mt-6 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={reportFilter} onChange={(event) => {
+              setReportFilter(event.target.value);
+              loadReports(event.target.value);
+            }} className="max-w-[220px]">
+              <option value="">All reports</option>
+              {["open", "reviewed", "resolved", "dismissed"].map((status) => (
+                <option key={status} value={status}>{status}</option>
+              ))}
+            </Select>
+            <Button variant="ghost" size="sm" onClick={() => loadReports()}>Reload</Button>
+          </div>
+          {reports === null ? (
+            <div className="space-y-3">{Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-28" />)}</div>
+          ) : reports.length === 0 ? (
+            <EmptyState icon={<ClipboardList className="h-6 w-6" />} title="No reports here" description="Reports from candidates will appear here for review." />
+          ) : reports.map((report) => (
+            <Card key={report.id} className="space-y-3 p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="font-display font-semibold text-slate-900">{report.job?.title ?? "Job no longer available"}</p>
+                  <p className="text-sm text-slate-500">{report.job?.company} · {report.job?.source} · {timeAgo(report.createdAt)}</p>
+                </div>
+                <Badge tone={report.status === "open" ? "peach" : "slate"}>{report.status}</Badge>
+              </div>
+              <p className="text-sm"><span className="font-medium text-slate-700">Reason:</span> <span className="capitalize text-slate-600">{report.reason}</span></p>
+              {report.details && <p className="whitespace-pre-line rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{report.details}</p>}
+              {report.job && <Link to={`/jobs/${encodeURIComponent(report.job.id)}`} className="inline-block text-sm font-semibold text-brand-700 hover:underline">View listing</Link>}
+              <Field label="Internal moderation note">
+                <Textarea rows={2} maxLength={500} value={reportNotes[report.id] ?? report.moderatorNote} onChange={(event) => setReportNotes((current) => ({ ...current, [report.id]: event.target.value }))} />
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={() => moderateReport(report, "reviewed")}>Mark reviewed</Button>
+                {report.job?.isActive && <Button size="sm" variant="secondary" onClick={() => moderateReport(report, "resolved", true)}>Close job &amp; resolve</Button>}
+                <Button size="sm" variant="ghost" onClick={() => moderateReport(report, "dismissed")}>Dismiss</Button>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {tab === "audit" && (
+        <Card className="mt-6 overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <div><h2 className="font-display text-base font-semibold text-slate-900">Administrator activity</h2><p className="mt-1 text-xs text-slate-500">Latest 100 security and moderation events.</p></div>
+            <Button variant="ghost" size="sm" onClick={loadAuditLogs}>Reload</Button>
+          </div>
+          {auditLogs === null ? <div className="space-y-3 p-5">{Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="h-12" />)}</div>
+            : auditLogs.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">No audit events recorded yet.</p>
+              : <div className="divide-y divide-slate-100">{auditLogs.map((entry) => (
+                <div key={entry.id} className="flex flex-col gap-1 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0"><p className="font-medium text-slate-800">{entry.action.split(".").join(" · ")}</p><p className="truncate text-xs text-slate-500">{entry.actorRole} · {entry.targetType || "event"}{entry.targetId ? ` · ${entry.targetId}` : ""}</p></div>
+                  <time className="shrink-0 text-xs text-slate-400" dateTime={entry.createdAt}>{formatDate(entry.createdAt)} · {timeAgo(entry.createdAt)}</time>
+                </div>
+              ))}</div>}
         </Card>
       )}
     </div>

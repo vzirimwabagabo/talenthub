@@ -47,6 +47,7 @@ export default function Jobs() {
       workMode: searchParams.get("workMode") ?? undefined,
       country: searchParams.get("country") ?? undefined,
       eligibility: searchParams.get("eligibility") ?? undefined,
+      eligibleFrom: searchParams.get("eligibleFrom") ?? undefined,
       postedWithin: searchParams.get("postedWithin") ?? undefined,
       category: searchParams.get("category") ?? undefined,
       type: searchParams.get("type") ?? undefined,
@@ -164,6 +165,7 @@ export default function Jobs() {
           workMode: query.workMode,
           country: query.country,
           eligibility: query.eligibility,
+          eligibleFrom: query.eligibleFrom,
           category: query.category,
           source: query.source,
         },
@@ -186,6 +188,7 @@ export default function Jobs() {
     "workMode",
     "country",
     "eligibility",
+    "eligibleFrom",
     "postedWithin",
     "category",
     "type",
@@ -204,8 +207,7 @@ export default function Jobs() {
             Find your next opportunity
           </h1>
           <p className="mt-2 text-sm text-slate-600">
-            {filters?.total ?? result?.total ?? 0} active roles across Remotive, Jobicy, Arbeitnow,
-            RemoteOK, Himalayas, WeWorkRemotely, Working Nomads, and Mucuruzi (Rwanda).
+            {filters?.total ?? result?.total ?? 0} roles currently confirmed in their listed sources.
             {filters?.refreshedAt && (
               <span className="ml-1 text-slate-400">
                 Last synced {new Date(filters.refreshedAt).toLocaleString()}.
@@ -328,8 +330,8 @@ export default function Jobs() {
         </button>
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[250px_1fr]">
-        <aside className="space-y-5">
+      <div className="mt-6 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[250px_minmax(0,1fr)]">
+        <aside className="min-w-0 space-y-5">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -382,6 +384,22 @@ export default function Jobs() {
                   </option>
                 ))}
               </Select>
+            </div>
+
+            <div className="mt-4 space-y-1.5">
+              <span className="text-xs font-medium text-slate-500">Remote eligibility country</span>
+              <Select
+                value={searchParams.get("eligibleFrom") ?? ""}
+                onChange={(event) => updateParams({ eligibleFrom: event.target.value || null })}
+              >
+                <option value="">Any / not specified</option>
+                {["Rwanda", "Kenya", "Uganda", "Tanzania", "Burundi", "DR Congo", "Ethiopia"].map((country) => (
+                  <option key={country} value={country}>{country}</option>
+                ))}
+              </Select>
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                This strict filter shows only listings whose source names the selected country. Unknown restrictions are left out.
+              </p>
             </div>
 
             <div className="mt-4 space-y-1.5">
@@ -457,8 +475,7 @@ export default function Jobs() {
           </div>
 
           <p className="px-1 text-[11px] leading-relaxed text-slate-400">
-            Listings are synced from verified public job feeds. Always confirm requirements on the
-            original posting before applying.
+            External listings are hidden after 72 hours without a source check. A source check confirms the listing was present in a feed; it does not guarantee hiring eligibility or legitimacy. Confirm details on the original posting and never pay to apply.
           </p>
         </aside>
 
@@ -519,12 +536,12 @@ export default function Jobs() {
               icon={<Search className="h-6 w-6" />}
               title={
                 activeCountry === "Rwanda"
-                  ? "Rwanda-specific roles are loading"
+                  ? "No open Rwanda roles in the latest source check"
                   : "No roles match that search"
               }
               description={
                 activeCountry === "Rwanda"
-                  ? "Rwanda and East Africa listings come from Mucuruzi (Rwanda) and ReliefWeb. If the feeds just refreshed, try again in a moment — or search without the country filter to see remote roles open to Rwandan applicants."
+                  ? "The catalogue checks current public listings from MIFOTRA and Job in Rwanda, plus Save the Children’s public careers feed. Check the original advert for eligibility and confirm it is still open before applying."
                   : "Try a broader keyword, switch work mode, or clear a filter — new listings are synced every 2 hours automatically."
               }
               action={
@@ -536,6 +553,17 @@ export default function Jobs() {
                 </Button>
               }
             />
+          )}
+          {activeCountry === "Rwanda" && (
+            <div className="mt-4 rounded-2xl border border-brand-100 bg-brand-50 p-4 text-sm text-brand-950">
+              <h2 className="font-semibold">Check Rwanda’s official and local job boards</h2>
+              <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-2 underline underline-offset-2">
+                <li><a href="https://www.recruitment.mifotra.gov.rw/" target="_blank" rel="noreferrer">MIFOTRA public-service vacancies</a></li>
+                <li><a href="https://www.jobinrwanda.com/" target="_blank" rel="noreferrer">Job in Rwanda</a></li>
+                <li><a href="https://www.savethechildren.net/rwanda/rwanda-jobs?country=100000854744229" target="_blank" rel="noreferrer">Save the Children Rwanda jobs</a></li>
+              </ul>
+              <p className="mt-2 text-xs leading-relaxed text-brand-800">Always confirm that the vacancy is still open on the original page. Save the Children notes that some national country-office roles may not appear in its global careers listings.</p>
+            </div>
           )}
         </section>
       </div>

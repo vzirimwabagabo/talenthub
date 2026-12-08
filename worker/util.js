@@ -83,16 +83,23 @@ export function clampInt(value, fallback, min, max) {
   return Math.min(Math.max(n, min), max);
 }
 
-export function withSecurityHeaders(response, isHtml = false) {
+export function withSecurityHeaders(response, isHtml = false, requestUrl = '') {
   const headers = new Headers(response.headers);
   headers.set('x-content-type-options', 'nosniff');
   headers.set('x-frame-options', 'DENY');
   headers.set('referrer-policy', 'strict-origin-when-cross-origin');
   headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+  try {
+    if (new URL(requestUrl).protocol === 'https:') {
+      headers.set('strict-transport-security', 'max-age=31536000');
+    }
+  } catch {
+    // Do not set HSTS when the request scheme is unavailable or invalid.
+  }
   if (isHtml) {
     headers.set(
       'content-security-policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     );
   }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

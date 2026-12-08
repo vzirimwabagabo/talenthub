@@ -9,19 +9,18 @@
 
 ## 2. Environments (Local, Staging, Production)
 
-Never share a D1 database or secret between staging and production.
+Never share a Neon database branch or `DATABASE_URL` secret between staging and production. If you choose the D1 fallback, use separate D1 databases for each environment.
 
 | Environment | Database (`DB`) | Secrets | Notes |
 | --- | --- | --- | --- |
 | **Local** | `.wrangler/state` (SQLite) | `.dev.vars` | Run `npm run dev` on `http://127.0.0.1:8787` |
-| **Staging** | Dedicated D1 (`talent-hub-staging`) | `npx wrangler secret put --env staging ...` | Test migrations & feeds before prod |
-| **Production** | Dedicated D1 (`talent-hub-prod`) | `npx wrangler secret put ...` | **Do not** set `ALLOW_FIRST_USER_ADMIN` |
+| **Staging** | Dedicated Neon branch/project; optional separate D1 fallback | `npx wrangler secret put --env staging DATABASE_URL` | Test migrations & feeds before prod |
+| **Production** | Dedicated Neon project/branch; optional separate D1 fallback | `npx wrangler secret put DATABASE_URL` | No public admin self-promotion flag exists |
 
 ### Environment Variables & Secrets
 - `DATABASE_URL` *(recommended for production)*: Neon Postgres pooled connection string (`npx wrangler secret put DATABASE_URL`). Managed via `neon deploy` / `neon.ts` (`restless-tooth-80387532`).
-- `ADMIN_INVITE_CODE` *(optional secret)*: Required during `/register` to create an admin account. Remove or rotate after onboarding admins.
+- `ADMIN_INVITE_CODE` *(optional secret)*: Allows the first administrator bootstrap only. A database-backed one-time claim prevents reuse; later administrators must be added by an existing admin or by a trusted operator in the database.
 - `RELIEFWEB_APPNAME` *(optional secret/var)*: Approved appname from `https://apidoc.reliefweb.int/#appname` to enable live East Africa humanitarian/NGO/UN jobs.
-- `ALLOW_FIRST_USER_ADMIN` *(local bootstrap only)*: Leave **unset** in production so public signups can never self-promote to admin.
 
 ## 3. Custom Domain / Subdomain Setup (`.me` Domain)
 
@@ -34,24 +33,24 @@ TalentHub uses `url.origin` dynamically for `robots.txt`, `sitemap.xml`, canonic
 
 ## 4. Safe First-Admin Bootstrap (Production)
 
-1. Deploy with `ADMIN_INVITE_CODE` unset and `ALLOW_FIRST_USER_ADMIN` unset.
+1. Deploy with `ADMIN_INVITE_CODE` unset.
 2. Register your operator account normally at `https://jobs.yourdomain.me/register` (it will be created as `candidate`).
-3. Promote that single account via Wrangler CLI:
+3. Promote that account in the Neon SQL Editor (or with `psql` connected to the configured Neon database):
    ```bash
-   npx wrangler d1 execute DB --remote --command="UPDATE users SET role = 'admin' WHERE email = 'operator@yourdomain.me'"
+   psql "$DATABASE_URL" -c "UPDATE users SET role = 'admin' WHERE email = 'operator@yourdomain.me'"
    ```
-4. Protect `/admin` and `/api/admin/*` with **Cloudflare Access (Zero Trust)** requiring MFA.
+   Verify the exact email and that exactly one row was updated. For the optional D1 fallback, use `wrangler d1 execute` against the correct environment's database.
+4. In Cloudflare Zero Trust, configure and verify an Access application/policy requiring MFA for `/admin` and `/api/admin/*`. This repository cannot configure or verify your Cloudflare account, and `workers.dev` may still be reachable unless its route is disabled or separately protected.
 
 ## 5. Backups, Restore, Migrations & Rollback
 
-- **D1 Time Travel & Backups:** Cloudflare D1 supports point-in-time recovery (Time Travel) and manual SQL exports:
+- **Neon backups & recovery:** Confirm the production project's restore window and point-in-time recovery options in the Neon console. Before a planned migration, create a branch or export a logical backup with PostgreSQL tooling. Store exports encrypted and access-restricted. Example:
   ```bash
-  # Export full database backup
-  npx wrangler d1 export DB --remote --output=backup-$(date +%F).sql
-  # Check Time Travel info
-  npx wrangler d1 time-travel info DB
+  pg_dump "$DATABASE_URL" --format=custom --file="talent-hub-YYYY-MM-DD.dump"
+  pg_restore --dbname="$RECOVERY_DATABASE_URL" --clean --if-exists "talent-hub-YYYY-MM-DD.dump"
   ```
-- **Schema Migrations:** `worker/db.js` runs additive `ALTER TABLE` and `CREATE TABLE IF NOT EXISTS` statements once per isolate boot. Always test schema changes against a staging D1 database before deploying to production.
+- For the optional D1 fallback, use Cloudflare D1 export and Time Travel procedures instead; these do not back up Neon.
+- **Schema Migrations:** `worker/db.js` applies schema setup and compatibility updates during requests. Always test changes against an isolated staging database before production; back up first and verify the restore procedure periodically.
 - **Worker Rollback:**
   ```bash
   npx wrangler deployments list

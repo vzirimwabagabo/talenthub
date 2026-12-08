@@ -573,12 +573,13 @@ export default function Profile() {
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
           </Field>
-          <Field label="New password" hint="At least 8 characters." required>
+          <Field label="New password" hint="At least 15 characters." required>
             <Input
               type="password"
+              minLength={15}
+              maxLength={200}
               autoComplete="new-password"
               required
-              minLength={8}
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
             />

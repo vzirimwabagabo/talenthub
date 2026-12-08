@@ -3,37 +3,54 @@ import { mapUser } from './db.js';
 
 const COOKIE_NAME = 'th_session';
 const SESSION_DAYS = 30;
-const ITERATIONS = 120000;
+// OWASP's current PBKDF2-HMAC-SHA-256 guidance is 600,000 iterations.
+const ITERATIONS_PER_PASS = 100000;
+const PASSES = 6;
 const encoder = new TextEncoder();
 
-async function pbkdf2(password, salt, iterations) {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
-  return new Uint8Array(
-    await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
-      key,
-      256
-    )
-  );
+async function derive(passwordBytes, salt, iterations) {
+  const key = await crypto.subtle.importKey('raw', passwordBytes, 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, key, 256
+  ));
+}
+
+async function cascadePbkdf2(passwordBytes, salt) {
+  let output = passwordBytes;
+  for (let pass = 0; pass < PASSES; pass += 1) {
+    const passSalt = new Uint8Array(salt.length + 1);
+    passSalt.set(salt);
+    passSalt[salt.length] = pass;
+    output = await derive(output, passSalt, ITERATIONS_PER_PASS);
+  }
+  return output;
 }
 
 export async function hashPassword(password) {
   const salt = randomBytes(16);
-  const hash = await pbkdf2(password, salt, ITERATIONS);
-  return `pbkdf2$${ITERATIONS}$${toHex(salt)}$${toHex(hash)}`;
+  const hash = await cascadePbkdf2(encoder.encode(password), salt);
+  return `pbkdf2c$${PASSES}x${ITERATIONS_PER_PASS}$${toHex(salt)}$${toHex(hash)}`;
 }
 
 export async function verifyPassword(password, stored) {
   if (typeof stored !== 'string') return false;
   const parts = stored.split('$');
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
-  const iterations = Number.parseInt(parts[1], 10);
-  if (!Number.isFinite(iterations) || iterations < 10000) return false;
+  if (parts.length !== 4) return false;
 
   const salt = hexToBytes(parts[2]);
   if (!salt) return false;
   const expected = parts[3];
-  const actual = toHex(await pbkdf2(password, salt, iterations));
+  let derived;
+  if (parts[0] === 'pbkdf2c' && parts[1] === `${PASSES}x${ITERATIONS_PER_PASS}`) {
+    derived = await cascadePbkdf2(encoder.encode(password), salt);
+  } else if (parts[0] === 'pbkdf2') {
+    const iterations = Number.parseInt(parts[1], 10);
+    if (!Number.isInteger(iterations) || iterations < 10000 || iterations > ITERATIONS_PER_PASS) return false;
+    derived = await derive(encoder.encode(password), salt, iterations);
+  } else {
+    return false;
+  }
+  const actual = toHex(derived);
 
   if (actual.length !== expected.length) return false;
   let diff = 0;
@@ -41,6 +58,11 @@ export async function verifyPassword(password, stored) {
     diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
   }
   return diff === 0;
+}
+
+export function passwordHashNeedsUpgrade(stored) {
+  const parts = typeof stored === 'string' ? stored.split('$') : [];
+  return parts[0] !== 'pbkdf2c' || parts[1] !== `${PASSES}x${ITERATIONS_PER_PASS}`;
 }
 
 function hexToBytes(hex) {
@@ -99,7 +121,7 @@ export async function getUser(env, request) {
   const tokenHash = await hashToken(token);
   const row = await env.DB.prepare(
     `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
-     WHERE s.token_hash = ? AND s.expires_at > ?`
+     WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1`
   )
     .bind(tokenHash, nowIso())
     .first();
@@ -107,14 +129,15 @@ export async function getUser(env, request) {
   return mapUser(row);
 }
 
-// Mutations must come from the same origin when the browser sends an Origin header.
-// Requests without an Origin (curl, server-side) are allowed but cannot use cookies
-// without possessing the session token.
+// Cookie-authenticated mutations need a verifiable same-origin signal. Origin is
+// preferred; older clients may send Referer. Missing or malformed signals fail closed.
 export function isSameOrigin(request) {
   const origin = request.headers.get('origin');
-  if (!origin) return true;
+  const referer = request.headers.get('referer');
+  const source = origin || referer;
+  if (!source) return request.headers.get('sec-fetch-site') === 'same-origin';
   try {
-    return new URL(origin).host === new URL(request.url).host;
+    return new URL(source).origin === new URL(request.url).origin;
   } catch {
     return false;
   }

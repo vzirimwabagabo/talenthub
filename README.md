@@ -1,6 +1,6 @@
 # TalentHub
 
-TalentHub is a refugee-focused job discovery and application platform prioritized for candidates in **Rwanda and East Africa**, alongside global remote opportunities. It aggregates **live job listings** across **Remote, Hybrid, and On-site** roles from verified public feeds into one searchable catalogue, removes barriers like mandatory hosted PDFs through a **Built-In CV Builder**, matches candidates by **spoken languages and skills**, and provides **Saved Job Alerts** and an **administrator review pipeline**.
+TalentHub is a refugee-focused job discovery and application platform prioritized for candidates in **Rwanda and East Africa**, alongside global remote opportunities. It aggregates job listings across **Remote, Hybrid, and On-site** roles, shows source and freshness details, and filters out externally sourced listings that have not been seen recently. It also provides a **Built-In CV Builder**, matching by **spoken languages and skills**, **Saved Job Alerts**, and an **administrator review pipeline**.
 
 > [!NOTE]
 > The legacy Express/MongoDB prototype in `api/` is kept only as historical reference and is **not** part of the running application.
@@ -15,7 +15,8 @@ TalentHub is a refugee-focused job discovery and application platform prioritize
   - **Work Mode:** `remote`, `hybrid`, or `onsite`
   - **Country / Region:** Rwanda, Kenya, Uganda, Tanzania, Burundi, DR Congo, Europe, Worldwide, etc.
   - **Eligibility & Pathway Tags:** `Rwanda Priority`, `East Africa`, `No Location Barrier`, `NGO & Humanitarian`, `Entry-Level Friendly`, `Support & Operations`, `Multilingual`
-- Rwanda & NGO feeds use a **365-day** retention window; global remote feeds expire after **60 days**.
+- External listings are hidden when their source has not confirmed them in the last **72 hours**. Listings without an explicit deadline are hidden after **30 days** from publication (or first import if no date is supplied). Explicit deadlines are enforced.
+- Location is not treated as proof of work eligibility. Where a source provides country eligibility, candidates can filter against it; otherwise the original listing must be checked.
 
 ### 2. Built-In CV / Resume Builder & PDF Export
 - Candidates without an external Google Drive or hosted PDF link can build a structured CV directly in **Profile (`/profile`)** with:
@@ -36,9 +37,9 @@ TalentHub is a refugee-focused job discovery and application platform prioritize
 - On `/dashboard`, the **Saved Job Alerts** panel displays live total matching roles and new roles posted since the alert was last checked.
 
 ### 5. Security & Administration
-- PBKDF2 password hashing and `HttpOnly` session cookies (`th_session`).
-- First account becomes administrator when `ADMIN_INVITE_CODE` is unset; when `ADMIN_INVITE_CODE` is configured, admin registration requires the invite code.
-- Role-based access control on `/api/admin/*`, same-origin verification on mutations, login rate limiting, HTML stripping on external feeds, and strict security headers.
+- PBKDF2-HMAC-SHA-256 password hashing (600,000 iterations for new hashes; older hashes upgrade at sign-in) and `HttpOnly` session cookies (`th_session`).
+- New passwords require at least 15 characters. The first admin is created through a one-time database-backed bootstrap claim using `ADMIN_INVITE_CODE`, or through a trusted operator database promotion.
+- Role-based access control on `/api/admin/*`, fail-closed same-origin checks on mutations, bounded JSON request bodies, per-isolate abuse limits, HTML stripping on external feeds, and security headers including HTTPS HSTS.
 
 ---
 
@@ -57,7 +58,9 @@ TalentHub is a refugee-focused job discovery and application platform prioritize
 
 | Source | Focus | Format |
 | --- | --- | --- |
-| **Mucuruzi (Rwanda)** | Kigali & Rwanda jobs, internships, consultancies (`categories=2,548,2398`) | WordPress REST API |
+| **MIFOTRA Rwanda Civil Service Recruitment Portal** | Official Rwanda public-service vacancies; internal-only and expired adverts are excluded | Public `/api/recruitment/open-advertisements` endpoint |
+| **Job in Rwanda** | Rwanda local vacancies from its public job index; tender/procurement notices are filtered out | Public JSON index + original listing pages |
+| **Save the Children International** | Public-career-site vacancies whose primary work country is Rwanda | Oracle Candidate Experience public REST API (`CX_1`); country-office vacancies absent from that site are not implied to be covered |
 | **Remotive** | Global remote tech, support, operations | JSON API |
 | **Jobicy** | Global remote listings (`https://jobicy.com/feed/newjobs`) | XML Feed |
 | **Arbeitnow** | Europe & remote roles (remote, hybrid, on-site) | JSON API |
@@ -67,11 +70,14 @@ TalentHub is a refugee-focused job discovery and application platform prioritize
 | **Working Nomads** | Global remote curated roles | JSON API |
 | **ReliefWeb** *(optional)* | Rwanda & East Africa humanitarian/NGO/UN jobs (`RWA`, `UGA`, `KEN`, `BDI`, `TZA`, `COD`) | JSON API v2 (auto-enabled when `RELIEFWEB_APPNAME` is set) |
 
-Each listing links directly to its verified original posting and credits its source.
+Listings show their upstream source and a link to the original listing. Aggregator presence does not certify an employer or guarantee eligibility; check the employer, application domain, location rules, and deadline before applying. ReliefWeb requires `RELIEFWEB_APPNAME`. Direct employer-board ingestion is available for Greenhouse, Lever, and Ashby when operators configure `EMPLOYER_JOB_BOARDS` with a reviewed list of `{ "provider", "slug", "companyName" }` entries. TalentHub does not currently maintain an endorsed employer allowlist. MIFOTRA’s vacancies are imported from the unauthenticated public open-advertisements endpoint; internal-only roles and expired deadlines are excluded. The endpoint response is compressed and decoded in the Worker.
+
+### Trusted work resources
+The public `/resources` page links to UNHCR Rwanda work guidance, the official MIFOTRA recruitment portal, UNHCR careers, ReliefWeb jobs, and UNHCR general work and income guidance. These links are informational and do not determine an individual candidate's eligibility.
 
 ---
 
-## Database Schema (v3)
+## Database Schema (v6)
 
 Schema bootstrap and automatic v1/v2 → v3 migrations run in [`worker/db.js`](file:///c:/Users/USER/Desktop/talent-hub/worker/db.js):
 
@@ -81,6 +87,8 @@ Schema bootstrap and automatic v1/v2 → v3 migrations run in [`worker/db.js`](f
 - `applications` — candidate applications (`submitted`, `reviewing`, `interview`, `offer`, `rejected`, `withdrawn`)
 - `saved_jobs` — bookmarked roles per user
 - `saved_searches` — saved job alerts (`query_json`, `last_checked_at`)
+- `job_reports` — user submitted listing reports and moderation state
+- `audit_logs` — administrator and sensitive account actions
 - `meta` — `schema_version`, `last_ingest`, `last_ingest_attempt`
 
 ---
@@ -112,6 +120,7 @@ Routed in [`worker/index.js`](file:///c:/Users/USER/Desktop/talent-hub/worker/in
 - `POST /api/admin/refresh` — trigger live feed sync
 - `GET /api/admin/applications` · `PATCH /api/admin/applications/:id`
 - `GET /api/admin/users` · `PATCH /api/admin/users/:id`
+- `GET /api/admin/reports` · `PATCH /api/admin/reports/:id` · `GET /api/admin/audit`
 
 ---
 
@@ -130,11 +139,11 @@ npm run dev:ui       # Vite dev server on port 5173 (proxies /api to 8787)
 ```
 
 ### Environment Variables (`.dev.vars` / `wrangler.toml`)
-- `ADMIN_INVITE_CODE` *(optional)* — invite code required to register an admin account when an admin already exists.
+- `ADMIN_INVITE_CODE` *(optional secret)* — one-time claim for first-admin bootstrap only; it cannot create or promote later admin accounts.
 - `RELIEFWEB_APPNAME` *(optional)* — free approved appname from [ReliefWeb API](https://apidoc.reliefweb.int/#appname) to enable East Africa humanitarian/NGO/UN jobs.
 
-### Local D1 State
-Local SQLite state is stored in `.wrangler/state`. To reset the local database, stop the dev server and delete `.wrangler/state`.
+### Local Database
+When `DATABASE_URL` is configured, the Worker uses Neon Postgres. Without it, Wrangler's local D1/SQLite state is stored in `.wrangler/state`. To reset local D1, stop the dev server and remove that local state directory.
 
 ---
 
@@ -146,7 +155,7 @@ npm run build        # Production UI + Worker build
 npm run test:api     # 68 end-to-end API, security & SEO checks (scripts/smoke-test.mjs)
 ```
 
-If `ADMIN_INVITE_CODE` is configured in `.dev.vars`, pass it when running the smoke suite:
+If `ADMIN_INVITE_CODE` is configured in `.dev.vars` for first-admin bootstrap, pass it when running the smoke suite:
 ```powershell
 $env:TH_ADMIN_INVITE_CODE="your_invite_code"; node scripts/smoke-test.mjs
 ```
@@ -155,10 +164,10 @@ $env:TH_ADMIN_INVITE_CODE="your_invite_code"; node scripts/smoke-test.mjs
 
 ## Deployment
 
-Built for Cloudflare Workers + Static Assets (`wrangler.toml` & `sites.manifest.json`):
+Built for Cloudflare Workers + Static Assets (`wrangler.toml` & `sites.manifest.json`), with Neon Postgres configured by `DATABASE_URL` for deployed environments:
 - **Worker bundle:** `dist/worker.js`
 - **Static assets:** `ui/dist`
-- **Required D1 binding:** `DB`
+- **Database:** Neon Postgres (`DATABASE_URL` secret); D1 is an optional fallback
 
 Run `npm run build` and deploy via Wrangler or your Cloudflare hosting integration. Schema creation and migrations run automatically on first request.
 

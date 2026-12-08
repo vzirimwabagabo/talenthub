@@ -4,8 +4,9 @@ import { setMeta } from './db.js';
 const INSERT_JOB = `INSERT INTO jobs (
   id, source, source_id, title, company, company_logo, location, country, work_mode, remote,
   category, employment_type, salary, description, apply_url, tags, refugee_tags, search_text,
-  posted_at, expires_at, is_active, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  posted_at, expires_at, source_verified_at, source_name, source_type, eligible_countries, eligibility_note,
+  is_active, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 ON CONFLICT(source, source_id) DO UPDATE SET
   title = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.title ELSE excluded.title END,
   company = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.company ELSE excluded.company END,
@@ -24,6 +25,11 @@ ON CONFLICT(source, source_id) DO UPDATE SET
   search_text = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.search_text ELSE excluded.search_text END,
   posted_at = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.posted_at ELSE excluded.posted_at END,
   expires_at = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.expires_at ELSE excluded.expires_at END,
+  source_verified_at = excluded.source_verified_at,
+  source_name = excluded.source_name,
+  source_type = excluded.source_type,
+  eligible_countries = excluded.eligible_countries,
+  eligibility_note = excluded.eligibility_note,
   is_active = CASE WHEN jobs.edited_by_admin = 1 THEN jobs.is_active ELSE 1 END,
   updated_at = excluded.updated_at`;
 
@@ -70,6 +76,11 @@ function buildStatement(env, job) {
     job.postedAt,
     job.expiresAt || null,
     now,
+    job.sourceName || job.source,
+    job.sourceType || 'aggregator',
+    JSON.stringify(job.eligibleCountries || []),
+    job.eligibilityNote || '',
+    now,
     now
   );
 }
@@ -91,19 +102,20 @@ export async function refreshJobs(env) {
        AND datetime(expires_at) < datetime('now')`
   ).run();
 
+  // A successful feed refresh is the freshness signal. Hide externally sourced
+  // jobs after 72 hours without source confirmation, regardless of the feed region.
   await env.DB.prepare(
     `UPDATE jobs SET is_active = 0
-     WHERE source NOT IN ('internal', 'mucuruzi', 'jobinrwanda', 'ngojobsafrica', 'devnetjobs', 'reliefweb', 'reliefweb_global')
-       AND posted_at IS NOT NULL
-       AND date(posted_at) < date('now', '-60 days')`
+     WHERE source != 'internal'
+       AND (source_verified_at IS NULL OR datetime(source_verified_at) < datetime('now', '-3 days'))`
   ).run();
 
-  // Rwanda/NGO feeds use longer deadlines — expire only after 365 days
+  // Without an employer-provided closing date, retain a role for at most 30 days
+  // from its source publication date (or first import when no date is available).
   await env.DB.prepare(
     `UPDATE jobs SET is_active = 0
-     WHERE source IN ('mucuruzi', 'jobinrwanda', 'ngojobsafrica', 'devnetjobs', 'reliefweb', 'reliefweb_global')
-       AND posted_at IS NOT NULL
-       AND date(posted_at) < date('now', '-365 days')`
+     WHERE source != 'internal' AND expires_at IS NULL
+       AND datetime(COALESCE(posted_at, created_at)) < datetime('now', '-30 days')`
   ).run();
 
   const summary = {

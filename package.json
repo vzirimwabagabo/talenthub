@@ -10,6 +10,12 @@
     "dev": "wrangler dev --port 8787",
     "dev:ui": "npm --prefix ui run dev",
     "start": "wrangler dev --port 8787",
+    "test:rate-limit": "node --test scripts/rate-limiter-test.mjs",
+    "test:auth-validation": "node --test scripts/auth-validation-test.mjs",
+    "test:admin-users": "node --test scripts/admin-users-test.mjs",
+    "test:password-hash": "node --test scripts/password-hash-test.mjs",
+    "test:schema-readiness": "node --test scripts/schema-readiness-test.mjs",
+    "test:job-sources": "node --test scripts/job-source-config-test.mjs",
     "test:api": "node scripts/smoke-test.mjs",
     "check": "npm --prefix ui run typecheck"
   },

@@ -57,13 +57,13 @@ export default function Home() {
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-relaxed text-white/85 sm:text-lg">
-              TalentHub connects refugees and skilled job seekers in Rwanda and worldwide with
-              verified remote, hybrid, and on-site opportunities from real-time job feeds.
+              TalentHub helps refugees and skilled job seekers in Rwanda and worldwide discover
+              current remote, hybrid, and on-site listings, with source and location details to check.
             </p>
 
             <ul className="mt-6 space-y-2.5 text-sm text-white/90 sm:text-base">
               {[
-                "Live listings refreshed continuously from 7+ global and regional feeds",
+                "Listings checked against their sources and hidden when stale",
                 "Filter by Remote, Hybrid, On-site, Country, or Rwanda priority",
                 "Spot roles with no location barrier, entry-level, or NGO pathways",
                 "Apply in minutes and track every stage in one workspace",
@@ -165,7 +165,7 @@ export default function Home() {
                           {truncate(job.title, 44)}
                         </p>
                         <p className="mt-0.5 truncate text-xs text-slate-500">
-                          {job.company} · {truncate(job.location || job.country || "Worldwide", 24)}
+                          {job.company} · {truncate(job.location || job.country || "Location not specified", 24)}
                         </p>
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
@@ -258,7 +258,7 @@ export default function Home() {
               Updated continuously
             </p>
             <h2 className="mt-1 font-display text-2xl font-bold text-ink sm:text-3xl">
-              Latest verified openings
+              Latest source-checked openings
             </h2>
           </div>
           <Link

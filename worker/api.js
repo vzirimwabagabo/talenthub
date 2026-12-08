@@ -4,12 +4,14 @@ import {
   destroyAllUserSessions,
   destroySession,
   hashPassword,
+  passwordHashNeedsUpgrade,
   sessionCookie,
   verifyPassword,
 } from './auth.js';
-import { getMeta, mapUser, parseTags } from './db.js';
+import { getMeta, mapUser, parseTags, setMeta } from './db.js';
 import { normalizeDeadline } from './feeds.js';
 import { refreshJobs } from './ingest.js';
+import { consumeRateLimit } from './rate-limit.js';
 import {
   clampInt,
   escapeLike,
@@ -25,8 +27,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const APPLICATION_STATUSES = ['submitted', 'reviewing', 'interview', 'offer', 'rejected', 'withdrawn'];
 const REPORT_REASONS = ['expired', 'scam_or_fee', 'broken_link', 'misleading_location', 'duplicate', 'other'];
 const REPORT_STATUSES = ['open', 'reviewed', 'resolved', 'dismissed'];
-
-const rateBuckets = new Map();
+const MAX_JSON_BODY_BYTES = 128 * 1024;
+const FEED_CATALOG_REVISION = 'rwanda-sources-2026-12-08-1';
 
 async function writeAuditLog(env, { actorId = null, actorRole = 'system', action, targetType = '', targetId = '', metadata = {} }) {
   try {
@@ -41,41 +43,76 @@ async function writeAuditLog(env, { actorId = null, actorRole = 'system', action
   }
 }
 
-async function jsonBody(request) {
-  try {
-    const body = await request.json();
-    return body && typeof body === 'object' ? body : {};
-  } catch {
-    return {};
+class RequestBodyError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
   }
+}
+
+async function jsonBody(request) {
+  const contentLength = Number(request.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BODY_BYTES) {
+    throw new RequestBodyError(413, 'Request body is too large.');
+  }
+  if (!request.body) return {};
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_JSON_BODY_BYTES) {
+        await reader.cancel();
+        throw new RequestBodyError(413, 'Request body is too large.');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new RequestBodyError(400, 'Request body must contain valid JSON.');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new RequestBodyError(400, 'Request body must be a JSON object.');
+  }
+  return body;
+}
+
+async function claimFirstAdminBootstrap(env) {
+  await env.DB.prepare(
+    `INSERT INTO meta (key, value) VALUES ('admin_bootstrap', 'available') ON CONFLICT(key) DO NOTHING`
+  ).run();
+  const claim = uuid();
+  const result = await env.DB.prepare(
+    `UPDATE meta SET value = ? WHERE key = 'admin_bootstrap' AND value = 'available' RETURNING value`
+  ).bind(`claimed:${claim}`).first();
+  return result ? claim : null;
+}
+
+async function finishAdminBootstrap(env, claim, consumed) {
+  if (!claim) return;
+  await env.DB.prepare(
+    `UPDATE meta SET value = ? WHERE key = 'admin_bootstrap' AND value = ?`
+  ).bind(consumed ? 'consumed' : 'available', `claimed:${claim}`).run();
 }
 
 function clientIp(request) {
-  return request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'local';
-}
-
-function tooManyAttempts(key, limit = 12) {
-  const entry = rateBuckets.get(key);
-  if (!entry) return false;
-  if (entry.resetAt < Date.now()) {
-    rateBuckets.delete(key);
-    return false;
-  }
-  return entry.count >= limit;
-}
-
-function recordFailure(key, windowMs = 10 * 60 * 1000) {
-  const now = Date.now();
-  const entry = rateBuckets.get(key);
-  if (!entry || entry.resetAt < now) {
-    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
-    return;
-  }
-  entry.count += 1;
-}
-
-function clearFailures(key) {
-  rateBuckets.delete(key);
+  return request.headers.get('cf-connecting-ip') || 'local';
 }
 
 function serializeJob(row) {
@@ -86,7 +123,7 @@ function serializeJob(row) {
     title: row.title,
     company: row.company,
     companyLogo: row.company_logo || null,
-    location: row.location || 'Worldwide',
+    location: row.location || 'Location not specified',
     country: row.country || '',
     workMode,
     remote: workMode === 'remote' || Boolean(row.remote),
@@ -98,7 +135,12 @@ function serializeJob(row) {
     tags: parseTags(row.tags),
     refugeeTags: parseTags(row.refugee_tags),
     source: row.source,
-    postedAt: row.posted_at || row.created_at,
+    sourceName: row.source_name || row.source,
+    sourceType: row.source_type || 'aggregator',
+    sourceVerifiedAt: row.source_verified_at || null,
+    eligibleCountries: parseTags(row.eligible_countries),
+    eligibilityNote: row.eligibility_note || '',
+    postedAt: row.posted_at || null,
     expiresAt: row.expires_at || null,
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
@@ -138,7 +180,12 @@ function serializeApplication(row) {
 /* Public                                                             */
 /* ------------------------------------------------------------------ */
 
-const ACTIVE_NOT_EXPIRED = `is_active = 1 AND (expires_at IS NULL OR datetime(expires_at) >= datetime('now'))`;
+const ACTIVE_NOT_EXPIRED = `is_active = 1
+  AND (expires_at IS NULL OR datetime(expires_at) >= datetime('now'))
+  AND (source = 'internal' OR (
+    source_verified_at IS NOT NULL AND datetime(source_verified_at) >= datetime('now', '-3 days')
+    AND (expires_at IS NOT NULL OR datetime(COALESCE(posted_at, created_at)) >= datetime('now', '-30 days'))
+  ))`;
 
 export async function health({ env }) {
   const [jobsRow, lastIngest] = await Promise.all([
@@ -184,7 +231,7 @@ export async function stats({ env }) {
   });
 }
 
-function buildJobFilterClause({ q, location, remote, workMode, country, eligibility, postedWithin, category, type, source }) {
+function buildJobFilterClause({ q, location, remote, workMode, country, eligibility, eligibleFrom, postedWithin, category, type, source }) {
   const clauses = [ACTIVE_NOT_EXPIRED];
   const binds = [];
 
@@ -210,12 +257,16 @@ function buildJobFilterClause({ q, location, remote, workMode, country, eligibil
     clauses.push(`refugee_tags LIKE ? ESCAPE '\\'`);
     binds.push(`%${escapeLike(eligibility)}%`);
   }
+  if (eligibleFrom) {
+    clauses.push(`eligible_countries LIKE ? ESCAPE '\\'`);
+    binds.push(`%${escapeLike(eligibleFrom)}%`);
+  }
   if (postedWithin === '24h') {
-    clauses.push(`datetime(COALESCE(posted_at, created_at)) >= datetime('now', '-1 day')`);
+    clauses.push(`posted_at IS NOT NULL AND datetime(posted_at) >= datetime('now', '-1 day')`);
   } else if (postedWithin === '7d') {
-    clauses.push(`datetime(COALESCE(posted_at, created_at)) >= datetime('now', '-7 days')`);
+    clauses.push(`posted_at IS NOT NULL AND datetime(posted_at) >= datetime('now', '-7 days')`);
   } else if (postedWithin === '30d') {
-    clauses.push(`datetime(COALESCE(posted_at, created_at)) >= datetime('now', '-30 days')`);
+    clauses.push(`posted_at IS NOT NULL AND datetime(posted_at) >= datetime('now', '-30 days')`);
   }
   if (category) {
     clauses.push('category = ?');
@@ -240,6 +291,7 @@ export async function listJobs({ env, url, ctx }) {
   const workMode = readString(url.searchParams.get('workMode'), 20).toLowerCase();
   const country = readString(url.searchParams.get('country'), 60);
   const eligibility = readString(url.searchParams.get('eligibility'), 60);
+  const eligibleFrom = readString(url.searchParams.get('eligibleFrom'), 60);
   const postedWithin = readString(url.searchParams.get('postedWithin'), 10);
   const category = readString(url.searchParams.get('category'), 60);
   const type = readString(url.searchParams.get('type'), 60);
@@ -249,12 +301,14 @@ export async function listJobs({ env, url, ctx }) {
   const pageSize = clampInt(url.searchParams.get('pageSize') ?? url.searchParams.get('limit'), 12, 1, 50);
   const offset = (page - 1) * pageSize;
 
-  const total = await env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs`).first();
-  if (Number(total?.c || 0) === 0) {
+  const total = await env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs WHERE ${ACTIVE_NOT_EXPIRED}`).first();
+  const catalogRevision = await getMeta(env, 'job_feed_catalog_revision');
+  if (Number(total?.c || 0) === 0 || catalogRevision !== FEED_CATALOG_REVISION) {
     try {
       await refreshJobs(env);
+      await setMeta(env, 'job_feed_catalog_revision', FEED_CATALOG_REVISION);
     } catch (error) {
-      console.error('Initial job import failed', error);
+      console.error('Initial or updated job-source import failed', error);
     }
   } else {
     // Keep the deployed catalogue fresh without slowing down this request.
@@ -283,6 +337,7 @@ export async function listJobs({ env, url, ctx }) {
     workMode,
     country,
     eligibility,
+    eligibleFrom,
     postedWithin,
     category,
     type,
@@ -290,12 +345,12 @@ export async function listJobs({ env, url, ctx }) {
   });
   const orderBy =
     sort === 'oldest'
-      ? 'COALESCE(posted_at, created_at) ASC'
+      ? 'CASE WHEN posted_at IS NULL THEN 1 ELSE 0 END ASC, posted_at ASC'
       : sort === 'company'
-        ? 'LOWER(company) ASC, COALESCE(posted_at, created_at) DESC'
+        ? 'LOWER(company) ASC, CASE WHEN posted_at IS NULL THEN 1 ELSE 0 END ASC, posted_at DESC'
         : sort === 'rwanda'
-          ? `CASE WHEN country = 'Rwanda' OR location LIKE '%Rwanda%' OR location LIKE '%Kigali%' THEN 0 WHEN country IN ('Kenya','Uganda','Tanzania','Burundi','DR Congo') THEN 1 WHEN country = 'Worldwide' THEN 2 ELSE 3 END ASC, COALESCE(posted_at, created_at) DESC`
-          : 'COALESCE(posted_at, created_at) DESC';
+          ? `CASE WHEN country = 'Rwanda' OR location LIKE '%Rwanda%' OR location LIKE '%Kigali%' THEN 0 WHEN country IN ('Kenya','Uganda','Tanzania','Burundi','DR Congo') THEN 1 WHEN country = 'Worldwide' THEN 2 ELSE 3 END ASC, CASE WHEN posted_at IS NULL THEN 1 ELSE 0 END ASC, posted_at DESC`
+          : 'CASE WHEN posted_at IS NULL THEN 1 ELSE 0 END ASC, posted_at DESC';
 
   const countRow = await env.DB.prepare(`SELECT COUNT(*) AS c FROM jobs WHERE ${where}`)
     .bind(...binds)
@@ -387,7 +442,11 @@ export async function getJob({ env, params, user }) {
   const row = await env.DB.prepare(`SELECT * FROM jobs WHERE id = ?`).bind(params.id).first();
   if (!row) return fail(404, 'That job could not be found.');
   const expired = Boolean(row.expires_at && Date.parse(row.expires_at) < Date.now());
-  if ((!row.is_active || expired) && user?.role !== 'admin') {
+  const sourceFresh = row.source === 'internal' || Boolean(
+    row.source_verified_at && Date.now() - Date.parse(row.source_verified_at) <= 72 * 60 * 60 * 1000 &&
+    (row.expires_at || Date.now() - Date.parse(row.posted_at || row.created_at) <= 30 * 86400000)
+  );
+  if ((!row.is_active || expired || !sourceFresh) && user?.role !== 'admin') {
     return fail(404, expired ? 'This job posting has passed its application deadline.' : 'This job posting is no longer open.');
   }
 
@@ -418,8 +477,8 @@ export async function getJob({ env, params, user }) {
 /* ------------------------------------------------------------------ */
 
 export async function register({ request, env }) {
-  const regKey = `reg:${clientIp(request)}`;
-  if (tooManyAttempts(regKey, 10)) {
+  const ip = clientIp(request);
+  if (!(await consumeRateLimit(env, 'register', ip, 10, 10 * 60 * 1000))) {
     return fail(429, 'Too many registration attempts. Please wait a few minutes and try again.');
   }
 
@@ -431,12 +490,11 @@ export async function register({ request, env }) {
 
   if (name.length < 2) return fail(400, 'Please enter your full name.');
   if (!EMAIL_RE.test(email)) return fail(400, 'Please enter a valid email address.');
-  if (password.length < 8) return fail(400, 'Password must be at least 8 characters.');
+  if (password.length < 15) return fail(400, 'Password must be at least 15 characters.');
   if (password.length > 200) return fail(400, 'Password is too long.');
 
   const existing = await env.DB.prepare(`SELECT id FROM users WHERE email = ?`).bind(email).first();
   if (existing) {
-    recordFailure(regKey);
     return fail(409, 'An account with that email already exists. Try signing in.');
   }
 
@@ -448,10 +506,11 @@ export async function register({ request, env }) {
   const inviteConfigured = invite.length > 0;
   const suppliedInvite = readString(body.adminInvite || body.inviteCode, 200);
   const invited = inviteConfigured && suppliedInvite === invite;
-  // Never allow public self-promotion in production unless an explicit ADMIN_INVITE_CODE
-  // matches or ALLOW_FIRST_USER_ADMIN === '1' is set intentionally for local bootstrap.
-  const allowFirstBootstrap = env.ALLOW_FIRST_USER_ADMIN === '1' && !inviteConfigured && firstAdmin;
-  const role = invited || allowFirstBootstrap ? 'admin' : 'candidate';
+  // Admin self-bootstrap is limited to one atomic, database-backed claim. Future
+  // administrators must be promoted by an existing administrator or an operator.
+  const bootstrapRequested = firstAdmin && invited;
+  const bootstrapClaim = bootstrapRequested ? await claimFirstAdminBootstrap(env) : null;
+  const role = bootstrapClaim ? 'admin' : 'candidate';
 
   const id = uuid();
   const now = nowIso();
@@ -465,11 +524,14 @@ export async function register({ request, env }) {
       .bind(id, email, passwordHash, name, role, headline, now, now)
       .run();
   } catch (error) {
+    if (bootstrapClaim) await finishAdminBootstrap(env, bootstrapClaim, false);
     if (String(error?.message || '').toLowerCase().includes('unique')) {
       return fail(409, 'An account with that email already exists. Try signing in.');
     }
     throw error;
   }
+
+  if (bootstrapClaim) await finishAdminBootstrap(env, bootstrapClaim, true);
 
   const row = await env.DB.prepare(`SELECT * FROM users WHERE id = ?`).bind(id).first();
   const token = await createSession(env, id);
@@ -485,9 +547,9 @@ export async function login({ request, env }) {
   const body = await jsonBody(request);
   const email = readString(body.email, 160).toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
-  const key = `${clientIp(request)}:${email}`;
+  const ip = clientIp(request);
 
-  if (tooManyAttempts(key)) {
+  if (!(await consumeRateLimit(env, 'login', ip, 12, 10 * 60 * 1000))) {
     return fail(429, 'Too many sign-in attempts. Please wait a few minutes and try again.');
   }
 
@@ -496,12 +558,16 @@ export async function login({ request, env }) {
   const row = await env.DB.prepare(`SELECT * FROM users WHERE email = ?`).bind(email).first();
   const valid = row ? await verifyPassword(password, row.password_hash) : false;
 
-  if (!row || !valid) {
-    recordFailure(key);
+  if (!row || !valid || !row.is_active) {
     return fail(401, 'Email or password is incorrect.');
   }
 
-  clearFailures(key);
+  if (passwordHashNeedsUpgrade(row.password_hash)) {
+    const upgradedHash = await hashPassword(password);
+    await env.DB.prepare(`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`)
+      .bind(upgradedHash, nowIso(), row.id)
+      .run();
+  }
   await env.DB.prepare(`DELETE FROM sessions WHERE expires_at < ?`).bind(nowIso()).run();
 
   const token = await createSession(env, row.id);
@@ -612,7 +678,7 @@ export async function changePassword({ request, env, user }) {
   const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
 
-  if (newPassword.length < 8) return fail(400, 'New password must be at least 8 characters.');
+  if (newPassword.length < 15) return fail(400, 'New password must be at least 15 characters.');
 
   const row = await env.DB.prepare(`SELECT password_hash FROM users WHERE id = ?`).bind(user.id).first();
   if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
@@ -644,10 +710,17 @@ export async function changePassword({ request, env, user }) {
 
 export async function applyToJob({ request, env, params, user }) {
   if (!user) return fail(401, 'Please sign in to apply.');
+  if (!(await consumeRateLimit(env, 'apply', user.id, 10, 60 * 60 * 1000))) {
+    return fail(429, 'Too many applications submitted recently. Please try again later.');
+  }
 
   const body = await jsonBody(request);
   const job = await env.DB.prepare(`SELECT * FROM jobs WHERE id = ?`).bind(params.id).first();
-  if (!job || !job.is_active || (job.expires_at && Date.parse(job.expires_at) < Date.now())) {
+  const sourceFresh = job?.source === 'internal' || Boolean(
+    job?.source_verified_at && Date.now() - Date.parse(job.source_verified_at) <= 72 * 60 * 60 * 1000 &&
+    (job.expires_at || Date.now() - Date.parse(job.posted_at || job.created_at) <= 30 * 86400000)
+  );
+  if (!job || !job.is_active || !sourceFresh || (job.expires_at && Date.parse(job.expires_at) < Date.now())) {
     return fail(404, 'This job is no longer accepting applications.');
   }
 
@@ -751,6 +824,8 @@ export async function savedJobs({ env, user }) {
     `SELECT j.*, s.created_at AS saved_at FROM saved_jobs s
      JOIN jobs j ON j.id = s.job_id
      WHERE s.user_id = ? AND j.is_active = 1
+       AND (j.source = 'internal' OR (j.source_verified_at IS NOT NULL AND datetime(j.source_verified_at) >= datetime('now', '-3 days')
+         AND (j.expires_at IS NOT NULL OR datetime(COALESCE(j.posted_at, j.created_at)) >= datetime('now', '-30 days'))))
      ORDER BY s.created_at DESC LIMIT 100`
   )
     .bind(user.id)
@@ -921,9 +996,10 @@ export async function adminCreateJob({ request, env, user }) {
 
   await env.DB.prepare(
     `INSERT INTO jobs (id, source, source_id, title, company, location, country, work_mode, remote, category,
-       employment_type, salary, description, apply_url, tags, refugee_tags, search_text, posted_at, expires_at, posted_by,
+       employment_type, salary, description, apply_url, tags, refugee_tags, search_text, posted_at, expires_at,
+       source_verified_at, source_name, source_type, eligible_countries, eligibility_note, posted_by,
        edited_by_admin, is_active, created_at, updated_at)
-     VALUES (?, 'internal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, 1, 1, ?, ?)`
+     VALUES (?, 'internal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, NULL, 'TalentHub', 'internal', '[]', '', ?, 1, 1, ?, ?)`
   )
     .bind(
       id,
@@ -1157,7 +1233,7 @@ export async function adminUsers({ env, user }) {
   if (denied) return denied;
 
   const rows = await env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.role, u.headline, u.location, u.created_at,
+    `SELECT u.id, u.name, u.email, u.role, u.is_active, u.headline, u.location, u.created_at,
             (SELECT COUNT(*) FROM applications a WHERE a.user_id = u.id) AS application_count
      FROM users u ORDER BY u.created_at DESC LIMIT 500`
   ).all();
@@ -1168,6 +1244,7 @@ export async function adminUsers({ env, user }) {
       name: row.name,
       email: row.email,
       role: row.role,
+      isActive: Boolean(row.is_active),
       headline: row.headline || '',
       location: row.location || '',
       applicationCount: Number(row.application_count || 0),
@@ -1179,40 +1256,72 @@ export async function adminUsers({ env, user }) {
 export async function adminUpdateUser({ request, env, params, user }) {
   const denied = requireAdmin(user);
   if (denied) return denied;
+  if (params.id === user.id) return fail(400, 'You cannot change your own account here.');
 
-  if (params.id === user.id) return fail(400, 'You cannot change your own role.');
-
-  const target = await env.DB.prepare(`SELECT id, role FROM users WHERE id = ?`)
-    .bind(params.id)
-    .first();
+  const target = await env.DB.prepare(`SELECT id, role, is_active FROM users WHERE id = ?`)
+    .bind(params.id).first();
   if (!target) return fail(404, 'User not found.');
 
   const body = await jsonBody(request);
-  const role = readString(body.role, 20);
+  const role = body.role === undefined ? target.role : readString(body.role, 20);
   if (!['candidate', 'admin'].includes(role)) return fail(400, 'Role must be candidate or admin.');
+  const isActive = body.isActive === undefined ? Boolean(target.is_active) : body.isActive;
+  if (typeof isActive !== 'boolean') return fail(400, 'Account status must be active or suspended.');
+  if (body.role === undefined && body.isActive === undefined) return fail(400, 'No account changes were provided.');
 
-  if (target.role === 'admin' && role === 'candidate') {
-    const admins = await env.DB.prepare(`SELECT COUNT(*) AS c FROM users WHERE role = 'admin'`).first();
-    if (Number(admins?.c || 0) <= 1) return fail(400, 'You need at least one administrator.');
+  const removesActiveAdmin = target.role === 'admin' && target.is_active &&
+    (role === 'candidate' || !isActive);
+  if (removesActiveAdmin) {
+    const admins = await env.DB.prepare(
+      `SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?`
+    ).bind(params.id).first();
+    if (Number(admins?.c || 0) <= 0) return fail(400, 'You need at least one active administrator.');
   }
 
-  await env.DB.prepare(`UPDATE users SET role = ?, updated_at = ? WHERE id = ?`)
-    .bind(role, nowIso(), params.id)
-    .run();
+  await env.DB.prepare(`UPDATE users SET role = ?, is_active = ?, updated_at = ? WHERE id = ?`)
+    .bind(role, isActive ? 1 : 0, nowIso(), params.id).run();
 
-  if (role === 'candidate') {
+  if ((target.role === 'admin' && role === 'candidate') || !isActive) {
     await destroyAllUserSessions(env, params.id);
   }
-  await writeAuditLog(env, {
-    actorId: user.id,
-    actorRole: user.role,
-    action: 'admin.user_role_updated',
-    targetType: 'user',
-    targetId: params.id,
-    metadata: { from: target.role, to: role },
-  });
+  if (target.role !== role) {
+    await writeAuditLog(env, {
+      actorId: user.id, actorRole: user.role, action: 'admin.user_role_updated',
+      targetType: 'user', targetId: params.id, metadata: { from: target.role, to: role },
+    });
+  }
+  if (Boolean(target.is_active) !== isActive) {
+    await writeAuditLog(env, {
+      actorId: user.id, actorRole: user.role,
+      action: isActive ? 'admin.user_reactivated' : 'admin.user_suspended',
+      targetType: 'user', targetId: params.id,
+    });
+  }
+  return json({ ok: true, role, isActive });
+}
 
-  return json({ ok: true, role });
+export async function adminDeleteUser({ env, params, user }) {
+  const denied = requireAdmin(user);
+  if (denied) return denied;
+  if (params.id === user.id) return fail(400, 'You cannot delete your own account here.');
+
+  const target = await env.DB.prepare(`SELECT id, role, is_active FROM users WHERE id = ?`)
+    .bind(params.id).first();
+  if (!target) return fail(404, 'User not found.');
+  if (target.role === 'admin' && target.is_active) {
+    const admins = await env.DB.prepare(
+      `SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?`
+    ).bind(params.id).first();
+    if (Number(admins?.c || 0) <= 0) return fail(400, 'You need at least one active administrator.');
+  }
+
+  await destroyAllUserSessions(env, params.id);
+  await env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(params.id).run();
+  await writeAuditLog(env, {
+    actorId: user.id, actorRole: user.role, action: 'admin.user_deleted',
+    targetType: 'user', targetId: params.id, metadata: { role: target.role },
+  });
+  return json({ ok: true });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1491,8 +1600,7 @@ export async function deleteAccount({ request, env, user }) {
 
 export async function reportJob({ request, env, params, user }) {
   const ip = clientIp(request);
-  const key = `report:${ip}`;
-  if (tooManyAttempts(key, 10)) {
+  if (!(await consumeRateLimit(env, 'report', ip, 10, 60 * 60 * 1000))) {
     return fail(429, 'Too many reports submitted recently. Please try again later.');
   }
 
@@ -1506,7 +1614,6 @@ export async function reportJob({ request, env, params, user }) {
   }
   const details = readString(body.details, 1000);
 
-  recordFailure(key, 60 * 60 * 1000);
   const id = uuid();
   const now = nowIso();
   await env.DB.prepare(

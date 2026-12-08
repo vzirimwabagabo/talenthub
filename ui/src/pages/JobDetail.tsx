@@ -29,12 +29,16 @@ const SOURCE_LABEL: Record<string, string> = {
   weworkremotely: "WeWorkRemotely",
   workingnomads: "Working Nomads",
   reliefweb: "ReliefWeb",
+  mifotra: "MIFOTRA",
   mucuruzi: "Mucuruzi (Rwanda)",
   jobinrwanda: "JobInRwanda",
   ngojobsafrica: "NGO Jobs Africa",
   devnetjobs: "DevNet International",
   idealist: "Idealist",
   internal: "TalentHub",
+  greenhouse: "Employer careers page",
+  lever: "Employer careers page",
+  ashby: "Employer careers page",
 };
 
 export default function JobDetail() {
@@ -199,16 +203,16 @@ export default function JobDetail() {
                     <Building2 className="h-3.5 w-3.5" /> {job.company}
                   </span>
                   <span>·</span>
-                  <span>{timeAgo(job.postedAt)}</span>
+                  <span>{job.postedAt ? timeAgo(job.postedAt) : "Posting date not provided"}</span>
                   <span>·</span>
-                  <span>via {SOURCE_LABEL[job.source] ?? job.source}</span>
+                  <span>via {job.sourceName || SOURCE_LABEL[job.source] || job.source}</span>
                   {job.expiresAt ? (
                     <span className="font-semibold text-peach-700">
                       Deadline: {new Date(job.expiresAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}
                     </span>
                   ) : (
                     <span className="text-slate-500">
-                      Deadline: Open until filled (not specified by source)
+                      No deadline stated by source
                     </span>
                   )}
                 </div>
@@ -217,7 +221,7 @@ export default function JobDetail() {
                 </h1>
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-600">
                   <span className="inline-flex items-center gap-1">
-                    <MapPin className="h-4 w-4" /> {job.location || job.country || "Worldwide"}
+                    <MapPin className="h-4 w-4" /> {job.location || job.country || "Location not specified"}
                   </span>
                   <Badge tone={job.workMode === "remote" ? "brand" : job.workMode === "hybrid" ? "peach" : "slate"} className="capitalize">
                     {job.workMode === "remote" && <Wifi className="mr-1 h-3 w-3" />}
@@ -243,6 +247,18 @@ export default function JobDetail() {
                 Compensation: {job.salary}
               </div>
             )}
+
+            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+              <p className="font-semibold text-slate-800">Location and eligibility</p>
+              {job.eligibleCountries.length > 0 ? (
+                <p className="mt-1">The source explicitly lists these candidate countries: {job.eligibleCountries.join(", ")}.</p>
+              ) : job.workMode === "remote" ? (
+                <p className="mt-1">The source does not list which countries remote applicants may work from. Check the original listing before applying.</p>
+              ) : (
+                <p className="mt-1">Check the original listing for work authorization and location requirements.</p>
+              )}
+              {job.eligibilityNote && <p className="mt-1 text-slate-600">Source location note: {job.eligibilityNote}</p>}
+            </div>
 
             <div className="prose prose-slate mt-6 max-w-none whitespace-pre-line text-sm leading-relaxed text-slate-700">
               {job.description || "No description was provided by the source. Open the original posting for details."}
@@ -274,7 +290,7 @@ export default function JobDetail() {
                 >
                   {SOURCE_LABEL[job.source] ?? job.source}
                 </a>
-                . Automated tags (such as work mode or location pathway) are best-effort signals — TalentHub cannot guarantee work authorization, visa sponsorship, or employer legitimacy. Always verify requirements on the original posting and never pay recruitment fees.
+                . {job.sourceType === "government_direct" ? "This was found on the official public-service recruitment portal." : job.sourceType === "employer_direct" ? "This was found on the employer's public careers feed." : "This was found through a job-listing feed."} The last check means the listing appeared in that source; it does not confirm hiring eligibility or guarantee that the employer has not since closed it. Confirm the details on the original page. Never pay application or recruitment fees.
               </p>
               {!reported ? (
                 <Button
@@ -332,10 +348,10 @@ export default function JobDetail() {
               <div className="space-y-4">
                 <div>
                   <h2 className="font-display text-lg font-semibold text-slate-900">
-                    Apply on {SOURCE_LABEL[job.source] ?? "Employer Site"}
+                    Open original listing
                   </h2>
                   <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                    This role is hosted externally. Open the employer&apos;s official page to see the exact application form, questions, and required documents.
+                    Follow the original source link to review current requirements and apply through the employer&apos;s stated process.
                   </p>
                 </div>
 
@@ -344,7 +360,7 @@ export default function JobDetail() {
                   className="w-full font-bold"
                   onClick={() => window.open(job.applyUrl as string, "_blank", "noopener,noreferrer")}
                 >
-                  <ExternalLink className="h-4 w-4" /> Apply on employer site
+                  <ExternalLink className="h-4 w-4" /> Continue to listing
                 </Button>
 
                 <p className="text-xs leading-relaxed text-slate-500">

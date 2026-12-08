@@ -3,6 +3,12 @@
 
 const base = process.argv[2] || process.env.TH_BASE_URL || 'http://127.0.0.1:8787';
 const adminInvite = process.env.TH_ADMIN_INVITE_CODE || '';
+if (process.env.TH_ALLOW_MUTATING_TESTS !== 'true') {
+  console.error(
+    'Refusing to run the mutating smoke suite without explicit opt-in. Use a disposable test database and set TH_ALLOW_MUTATING_TESTS=true to proceed.'
+  );
+  process.exit(2);
+}
 const stamp = Date.now();
 let passed = 0;
 let failed = 0;
@@ -34,6 +40,7 @@ async function api(path, { method = 'GET', body, cookie, headers = {}, timeout =
     method,
     headers: {
       accept: 'application/json',
+      ...(method !== 'GET' && method !== 'HEAD' ? { origin: new URL(base).origin } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...(cookie ? { cookie } : {}),
       ...headers,
@@ -111,7 +118,7 @@ async function main() {
     body: {
       name: 'Smoke Admin',
       email: adminEmail,
-      password: 'SmokeTest123!',
+      password: 'SmokeTest123!Safe',
       adminInvite: adminInvite || undefined,
     },
   });
@@ -128,7 +135,7 @@ async function main() {
   const memberEmail = `member.${stamp}@talenthub.test`;
   const memberReg = await api('/auth/register', {
     method: 'POST',
-    body: { name: 'Smoke Member', email: memberEmail, password: 'SmokeTest123!' },
+    body: { name: 'Smoke Member', email: memberEmail, password: 'SmokeTest123!Safe' },
   });
   check(
     memberReg.status === 201 && memberReg.data?.user?.role === 'candidate',
@@ -140,7 +147,7 @@ async function main() {
 
   const duplicate = await api('/auth/register', {
     method: 'POST',
-    body: { name: 'Duplicate', email: memberEmail, password: 'SmokeTest123!' },
+    body: { name: 'Duplicate', email: memberEmail, password: 'SmokeTest123!Safe' },
   });
   check(duplicate.status === 409, 'duplicate email registration is rejected', duplicate.status);
 
@@ -376,7 +383,7 @@ async function main() {
 
   const memberRelogin = await api('/auth/login', {
     method: 'POST',
-    body: { email: memberEmail, password: 'SmokeTest123!' },
+    body: { email: memberEmail, password: 'SmokeTest123!Safe' },
   });
   const activeMemberCookie = memberRelogin.cookie;
   check(Boolean(activeMemberCookie), 'demoted member can sign back in');
@@ -394,7 +401,7 @@ async function main() {
   const crossOrigin = await api('/auth/login', {
     method: 'POST',
     headers: { origin: 'https://evil.example' },
-    body: { email: adminEmail, password: 'SmokeTest123!' },
+    body: { email: adminEmail, password: 'SmokeTest123!Safe' },
   });
   check(crossOrigin.status === 403, 'cross-origin mutation is blocked', crossOrigin.status);
 
@@ -439,7 +446,7 @@ async function main() {
   const pwChange = await api('/auth/password', {
     method: 'POST',
     cookie: activeMemberCookie,
-    body: { currentPassword: 'SmokeTest123!', newPassword: 'SmokeTest456!' },
+    body: { currentPassword: 'SmokeTest123!Safe', newPassword: 'SmokeTest456!Safe' },
   });
   check(pwChange.status === 200 && Boolean(pwChange.cookie), 'password change rotates session cookie');
 
@@ -450,7 +457,7 @@ async function main() {
   const deleted = await api('/account', {
     method: 'DELETE',
     cookie: rotatedCookie,
-    body: { password: 'SmokeTest456!' },
+    body: { password: 'SmokeTest456!Safe' },
   });
   check(deleted.status === 200 && deleted.data?.ok === true, 'member can permanently delete their account');
 

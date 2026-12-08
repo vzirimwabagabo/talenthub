@@ -73,6 +73,11 @@ export type Job = {
   tags: string[];
   refugeeTags: string[];
   source: string;
+  sourceName: string;
+  sourceType: "aggregator" | "employer_direct" | "government_direct" | "internal";
+  sourceVerifiedAt: string | null;
+  eligibleCountries: string[];
+  eligibilityNote: string;
   postedAt: string | null;
   expiresAt: string | null;
   isActive: boolean;
@@ -141,6 +146,7 @@ export type JobQuery = {
   workMode?: string;
   country?: string;
   eligibility?: string;
+  eligibleFrom?: string;
   postedWithin?: string;
   category?: string;
   type?: string;
@@ -178,6 +184,7 @@ export type AdminUser = {
   name: string;
   email: string;
   role: string;
+  isActive: boolean;
   headline: string;
   location: string;
   applicationCount: number;
@@ -415,8 +422,11 @@ export const updateAdminApplication = (id: string, input: { status?: string; not
 
 export const getAdminUsers = () => request<{ users: AdminUser[] }>("/admin/users");
 
-export const updateAdminUser = (id: string, role: "candidate" | "admin") =>
-  post<{ ok: boolean; role: string }>(`/admin/users/${encodeURIComponent(id)}`, { role }, "PATCH");
+export const updateAdminUser = (id: string, input: { role?: "candidate" | "admin"; isActive?: boolean }) =>
+  post<{ ok: boolean; role: string; isActive: boolean }>(`/admin/users/${encodeURIComponent(id)}`, input, "PATCH");
+
+export const deleteAdminUser = (id: string) =>
+  request<{ ok: boolean }>(`/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 export function useApi<T>(loader: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);

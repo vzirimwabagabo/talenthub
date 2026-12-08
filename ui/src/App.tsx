@@ -13,6 +13,7 @@ import Saved from "@/pages/Saved";
 import Profile from "@/pages/Profile";
 import Admin from "@/pages/Admin";
 import NotFound from "@/pages/NotFound";
+import Resources from "@/pages/Resources";
 import { AuthProvider, useAuth } from "@/lib/auth";
 
 function ScrollToTop() {
@@ -60,6 +61,7 @@ export default function App() {
             <Route index element={<Home />} />
             <Route path="jobs" element={<Jobs />} />
             <Route path="jobs/:id" element={<JobDetail />} />
+            <Route path="resources" element={<Resources />} />
             <Route path="login" element={<Login />} />
             <Route path="register" element={<Register />} />
             <Route

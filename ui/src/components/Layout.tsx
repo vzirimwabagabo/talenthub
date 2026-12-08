@@ -118,6 +118,9 @@ export default function Layout() {
             >
               <span className="whitespace-nowrap">Remote</span>
             </Link>
+            <NavLink to="/resources" className={navClass}>
+              <span className="whitespace-nowrap">Resources</span>
+            </NavLink>
             {user && (
               <NavLink to="/dashboard" className={navClass}>
                 <span className="whitespace-nowrap">Dashboard</span>
@@ -240,6 +243,7 @@ export default function Layout() {
               >
                 Remote
               </Link>
+              <NavLink to="/resources" className={mobileNavClass}>Work &amp; support resources</NavLink>
               {user && (
                 <NavLink to="/dashboard" className={mobileNavClass}>
                   My Applications
@@ -291,8 +295,7 @@ export default function Layout() {
             <div className="space-y-3">
               <Brand light />
               <p className="max-w-xs text-sm leading-relaxed text-white/75">
-                Connecting refugees and displaced professionals in Rwanda, East Africa, and
-                worldwide with verified remote, hybrid, and on-site roles.
+                Helping refugees and displaced professionals find current job listings and trusted work guidance.
               </p>
             </div>
 
@@ -361,10 +364,12 @@ export default function Layout() {
 
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-peach-300">
-                Verified Feeds
+                Job sources
               </h3>
               <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm text-white/75">
-                <li>Mucuruzi</li>
+                <li>MIFOTRA</li>
+                <li>Job in Rwanda</li>
+                <li>Save the Children</li>
                 <li>Remotive</li>
                 <li>Jobicy</li>
                 <li>Arbeitnow</li>
@@ -378,7 +383,7 @@ export default function Layout() {
 
           <div className="mt-10 flex flex-col items-start justify-between gap-3 border-t border-white/10 pt-6 text-xs text-white/60 sm:flex-row sm:items-center">
             <p>© {new Date().getFullYear()} TalentHub. Free for all candidates.</p>
-            <p>Every external listing links directly to its original employer posting.</p>
+            <p>Check each listing’s source, eligibility, and deadline before applying.</p>
           </div>
         </div>
       </footer>

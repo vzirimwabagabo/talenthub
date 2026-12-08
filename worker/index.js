@@ -3,6 +3,7 @@ import { getUser, isSameOrigin } from './auth.js';
 import { ensureSchema } from './db.js';
 import { refreshJobs } from './ingest.js';
 import { fail, withSecurityHeaders } from './util.js';
+export { AuthRateLimiter } from './rate-limit.js';
 
 const ROUTES = [
   ['GET', '/api/health', api.health],
@@ -46,6 +47,7 @@ const ROUTES = [
   ['GET', '/api/admin/audit', api.adminAuditLogs],
   ['GET', '/api/admin/users', api.adminUsers],
   ['PATCH', '/api/admin/users/:id', api.adminUpdateUser],
+  ['DELETE', '/api/admin/users/:id', api.adminDeleteUser],
 ];
 
 const compiled = ROUTES.map(([method, path, handler]) => ({
@@ -172,13 +174,14 @@ async function injectSeoHead(html, url, env) {
           .slice(0, 160);
         headExtra += `<link rel="canonical" href="${escapeHtmlAttr(canonical)}" />\n`;
 
-        if (job.title && job.company && job.description && (job.posted_at || job.created_at)) {
+        // Use only the source's original publication date and full description.
+        if (job.title && job.company && job.description && job.posted_at) {
           const ld = {
             '@context': 'https://schema.org/',
             '@type': 'JobPosting',
             title: job.title,
-            description: String(job.description).slice(0, 4000),
-            datePosted: String(job.posted_at || job.created_at).slice(0, 10),
+            description: String(job.description),
+            datePosted: String(job.posted_at).slice(0, 10),
             validThrough: job.expires_at ? String(job.expires_at).slice(0, 10) : undefined,
             hiringOrganization: {
               '@type': 'Organization',
@@ -233,7 +236,7 @@ async function serveAsset(request, env, url) {
     : response;
 
   const isHtml = (targetResponse.headers.get('content-type') || '').includes('text/html');
-  if (!isHtml) return withSecurityHeaders(targetResponse, false);
+  if (!isHtml) return withSecurityHeaders(targetResponse, false, request.url);
 
   const html = await targetResponse.text();
   const updatedHtml = await injectSeoHead(html, url, env);
@@ -245,7 +248,8 @@ async function serveAsset(request, env, url) {
   }
   return withSecurityHeaders(
     new Response(updatedHtml, { status: isSpaFallback ? 200 : targetResponse.status, headers }),
-    true
+    true,
+    request.url
   );
 }
 
@@ -254,17 +258,19 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-      if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
+      if (request.method === 'OPTIONS') {
+        return withSecurityHeaders(new Response(null, { status: 204 }), false, request.url);
+      }
 
       if (request.method !== 'GET' && request.method !== 'HEAD' && !isSameOrigin(request)) {
-        return withSecurityHeaders(fail(403, 'Cross-origin request blocked.'));
+        return withSecurityHeaders(fail(403, 'Cross-origin request blocked.'), false, request.url);
       }
 
       try {
         await ensureSchema(env);
 
         const matched = matchRoute(request.method, url.pathname);
-        if (!matched) return withSecurityHeaders(fail(404, `No route for ${request.method} ${url.pathname}`));
+        if (!matched) return withSecurityHeaders(fail(404, `No route for ${request.method} ${url.pathname}`), false, request.url);
 
         const user = await getUser(env, request);
         const response = await matched.route.handler({
@@ -276,10 +282,12 @@ export default {
           ctx,
         });
 
-        return withSecurityHeaders(response);
+        return withSecurityHeaders(response, false, request.url);
       } catch (error) {
         console.error('API error', error);
-        return withSecurityHeaders(fail(500, 'Something went wrong on our side. Please try again.'));
+        const status = error?.status === 400 || error?.status === 413 ? error.status : 500;
+        const message = status === 400 || status === 413 ? error.message : 'Something went wrong on our side. Please try again.';
+        return withSecurityHeaders(fail(status, message), false, request.url);
       }
     }
 
@@ -288,7 +296,8 @@ export default {
         new Response(buildRobotsTxt(url.origin), {
           headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' },
         }),
-        false
+        false,
+        request.url
       );
     }
 
@@ -298,11 +307,12 @@ export default {
         new Response(xml, {
           headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=1800' },
         }),
-        false
+        false,
+        request.url
       );
     }
 
-    if (!env.ASSETS) return new Response('Not found', { status: 404 });
+    if (!env.ASSETS) return withSecurityHeaders(new Response('Not found', { status: 404 }), false, request.url);
     return serveAsset(request, env, url);
   },
 

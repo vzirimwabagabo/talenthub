@@ -13,18 +13,61 @@ const REMOTE_FEEDS = [
 ];
 
 // --- Rwanda & East Africa feeds ---
-// Mucuruzi.com is Rwanda's most popular job aggregator (WordPress REST API).
-// Categories: 2 = Job, 548 = Internship, 2398 = Consultant.
 const RWANDA_FEEDS = [
   {
-    source: 'mucuruzi',
-    label: 'Mucuruzi (Rwanda)',
-    kind: 'mucuruzi',
-    url: 'https://www.mucuruzi.com/wp-json/wp/v2/posts?categories=2,548,2398&per_page=100&orderby=date&order=desc&_fields=id,link,title,excerpt,date,categories',
+    source: 'mifotra',
+    label: 'MIFOTRA Rwanda Civil Service Recruitment Portal',
+    kind: 'mifotra',
+    url: 'https://recruitment.mifotra.gov.rw/api/recruitment/open-advertisements',
+  },
+  {
+    source: 'jobinrwanda',
+    label: 'Job in Rwanda',
+    kind: 'jobinrwanda',
+    url: 'https://www.jobinrwanda.com/api/jobs',
+  },
+  {
+    source: 'savethechildren',
+    label: 'Save the Children',
+    kind: 'oracle-careers',
+    url: 'https://hcri.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions',
+    siteNumber: 'CX_1',
+    employerName: 'Save the Children International',
   },
 ];
 
 const BASE_FEEDS = [...REMOTE_FEEDS, ...RWANDA_FEEDS];
+
+const SOURCE_NAMES = {
+  remotive: 'Remotive', jobicy: 'Jobicy', arbeitnow: 'Arbeitnow', remoteok: 'RemoteOK',
+  himalayas: 'Himalayas', weworkremotely: 'WeWorkRemotely', workingnomads: 'Working Nomads',
+  mucuruzi: 'Mucuruzi', mifotra: 'MIFOTRA Rwanda Civil Service Recruitment Portal', jobinrwanda: 'Job in Rwanda', savethechildren: 'Save the Children International', reliefweb: 'ReliefWeb',
+};
+
+function configuredEmployerBoards(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const values = JSON.parse(raw);
+    if (!Array.isArray(values)) return [];
+    return values.slice(0, 100).filter((board) =>
+      board && ['greenhouse', 'lever', 'ashby'].includes(String(board.provider).toLowerCase()) &&
+      /^[a-z0-9_-]{1,80}$/i.test(String(board.slug || '')) &&
+      /^[^<>\r\n]{2,120}$/.test(String(board.companyName || ''))
+    ).map((board) => {
+      const provider = String(board.provider).toLowerCase();
+      const slug = String(board.slug);
+      const region = board.region === 'eu' && provider === 'lever' ? 'eu' : 'global';
+      const url = provider === 'greenhouse'
+        ? `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true`
+        : provider === 'ashby'
+          ? `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true`
+          : `https://api${region === 'eu' ? '.eu' : ''}.lever.co/v0/postings/${slug}?mode=json`;
+      return { provider, slug, region, url, companyName: String(board.companyName).trim() };
+    });
+  } catch {
+    return [];
+  }
+}
 
 const CATEGORY_LABELS = {
   'software-dev': 'Software Development',
@@ -239,7 +282,7 @@ function inferCountry(location, item) {
   return loc ? loc.slice(0, 60) : 'Worldwide';
 }
 
-function inferRefugeeTags({ source, title, location, country, workMode, category, tags, description }) {
+function inferRefugeeTags({ source, title, location, country, workMode, category, tags, description, eligibilityNote }) {
   const result = new Set();
   const text = `${title} ${location} ${category} ${tags.join(' ')} ${(description || '').slice(0, 1500)}`.toLowerCase();
 
@@ -260,15 +303,13 @@ function inferRefugeeTags({ source, title, location, country, workMode, category
   ) {
     result.add('East Africa');
   }
-  if (
-    workMode === 'remote' &&
-    (country === 'Worldwide' || /\b(worldwide|anywhere|global|no location|international)\b/i.test(`${location} ${country}`))
-  ) {
+  if (workMode === 'remote' && /\b(worldwide|anywhere in the world|any country|no geographic restrictions|work from any country)\b/i.test(eligibilityNote || '')) {
     result.add('No Location Barrier');
   }
   if (
     source === 'reliefweb' ||
     source === 'reliefweb_global' ||
+    source === 'savethechildren' ||
     source === 'ngojobsafrica' ||
     source === 'devnetjobs' ||
     source === 'idealist' ||
@@ -296,8 +337,10 @@ function normalizeItem(source, item, index) {
 
   if (!title || !company || !applyUrl) return null;
 
-  const rawLocation = Array.isArray(item.locationRestrictions) && item.locationRestrictions.length > 0
-    ? item.locationRestrictions.join(', ')
+  const rawRestrictions = Array.isArray(item.locationRestrictions) ? item.locationRestrictions
+    : Array.isArray(item.location_restrictions) ? item.location_restrictions : [];
+  const rawLocation = rawRestrictions.length > 0
+    ? rawRestrictions.map((entry) => typeof entry === 'string' ? entry : entry?.name || entry?.location || '').filter(Boolean).join(', ')
     : item.candidate_required_location || item.jobGeo || item.region || item.location || item.city || 'Worldwide';
   const location = String(rawLocation || 'Worldwide').trim() || 'Worldwide';
 
@@ -331,6 +374,23 @@ function normalizeItem(source, item, index) {
   const remote = workMode === 'remote';
   const country = inferCountry(location, item);
   const category = normalizeCategory(item.category || item.category_name, tags);
+  const sourceName = String(item.sourceName || item.source_name || SOURCE_NAMES[source] || source).slice(0, 120);
+  const sourceType = item.sourceType === 'employer_direct' || item.sourceType === 'government_direct'
+    ? item.sourceType
+    : 'aggregator';
+  const restrictionValues = asArray(
+    item.eligibleCountries || item.eligible_countries || item.remoteCountries || item.remote_countries ||
+    item.candidate_required_location || item.candidateRequiredLocation || rawRestrictions
+  );
+  const eligibleCountries = [...new Set(restrictionValues.flatMap((value) => {
+    const candidate = String(value || '').trim();
+    const found = COUNTRY_PATTERNS.filter(([, pattern]) => pattern.test(candidate)).map(([name]) => name);
+    return found;
+  }))].slice(0, 12);
+  const eligibilityNote = String(
+    item.eligibilityNote || item.eligibility_note || item.countryRestrictions || item.country_restrictions ||
+    (rawRestrictions.length ? restrictionValues.join(', ') : item.candidate_required_location || item.candidateRequiredLocation || '')
+  ).trim().slice(0, 500);
   const refugeeTags = inferRefugeeTags({
     source,
     title,
@@ -340,6 +400,7 @@ function normalizeItem(source, item, index) {
     category,
     tags,
     description,
+    eligibilityNote,
   });
 
   const postedAt = normalizeDate(
@@ -368,7 +429,64 @@ function normalizeItem(source, item, index) {
     refugeeTags,
     postedAt,
     expiresAt,
+    sourceName,
+    sourceType,
+    eligibleCountries,
+    eligibilityNote,
   };
+}
+
+function normalizeEmployerBoard(feed, payload) {
+  let listings = [];
+  if (feed.kind === 'greenhouse') listings = Array.isArray(payload?.jobs) ? payload.jobs : [];
+  else if (feed.kind === 'lever') listings = Array.isArray(payload) ? payload : [];
+  else if (feed.kind === 'ashby') listings = Array.isArray(payload?.jobs) ? payload.jobs.filter((job) => job.isListed !== false) : [];
+
+  return listings.map((job) => {
+    if (feed.kind === 'greenhouse') return {
+      id: `${feed.slug}:${job.id}`,
+      title: job.title,
+      company: feed.companyName,
+      url: job.absolute_url,
+      location: job.location?.name || 'Location not specified',
+      description: job.content || '',
+      publication_date: job.first_published || job.updated_at,
+      expires_at: job.application_deadline || null,
+      eligibilityNote: job.location?.name ? `Job location: ${job.location.name}` : '',
+      sourceName: feed.companyName,
+      sourceType: 'employer_direct',
+    };
+    if (feed.kind === 'lever') return {
+      id: `${feed.slug}:${job.id}`,
+      title: job.text,
+      company: feed.companyName,
+      url: job.hostedUrl || job.applyUrl,
+      location: job.categories?.location || 'Location not specified',
+      category: job.categories?.team || job.categories?.department || '',
+      employmentType: job.categories?.commitment || '',
+      description: job.descriptionPlain || job.description || '',
+      publication_date: job.createdAt || null,
+      remote: /remote/i.test(`${job.workplaceType || ''} ${job.categories?.location || ''}`),
+      eligibilityNote: job.categories?.location ? `Job location: ${job.categories.location}` : '',
+      sourceName: feed.companyName,
+      sourceType: 'employer_direct',
+    };
+    return {
+      id: `${feed.slug}:${job.id || job.jobUrl}`,
+      title: job.title,
+      company: feed.companyName,
+      url: job.jobUrl || job.applyUrl,
+      location: [job.location, ...(job.secondaryLocations || []).map((item) => item.location)].filter(Boolean).join(', ') || 'Location not specified',
+      category: job.department || job.team || '',
+      employmentType: job.employmentType || '',
+      description: job.descriptionPlain || job.descriptionHtml || '',
+      publication_date: job.publishedAt || null,
+      remote: Boolean(job.isRemote) || /remote/i.test(job.workplaceType || ''),
+      eligibilityNote: job.location ? `Job location: ${job.location}` : '',
+      sourceName: feed.companyName,
+      sourceType: 'employer_direct',
+    };
+  });
 }
 
 function xmlTag(block, tag) {
@@ -565,6 +683,173 @@ function normalizeJobInRwanda(posts) {
   return jobs;
 }
 
+function parseRwandaPortalDate(raw) {
+  const match = String(raw || '').match(/(?:[A-Za-z]+,\s*)?(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (!match) return null;
+  const [, day, month, year, hour = '23', minute = '59'] = match;
+  const d = Number(day), m = Number(month), y = Number(year), h = Number(hour), min = Number(minute);
+  const calendarCheck = new Date(Date.UTC(y, m - 1, d));
+  if (calendarCheck.getUTCFullYear() !== y || calendarCheck.getUTCMonth() !== m - 1 || calendarCheck.getUTCDate() !== d || h > 23 || min > 59) return null;
+  // The portal displays Rwanda local time (UTC+2). Store the exact closing time in UTC.
+  const utc = Date.UTC(y, m - 1, d, h - 2, min);
+  const date = new Date(utc);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+export function parseJobInRwandaPage(post, html) {
+  if (!post || !/^\d+$/.test(String(post.nid || '')) || typeof html !== 'string') return null;
+  const candidateCanonical = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)/i)?.[1] || '';
+  let canonical = `https://www.jobinrwanda.com/node/${post.nid}`;
+  try {
+    const parsed = new URL(candidateCanonical);
+    if (parsed.protocol === 'https:' && parsed.hostname === 'www.jobinrwanda.com') canonical = parsed.toString();
+  } catch { /* Use the fixed source URL when canonical markup is absent or malformed. */ }
+  const title = stripHtml(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || post.title || '')
+    .replace(/\s*\|\s*Job in Rwanda\s*$/i, '').trim();
+  if (!title || isJobBoardNotice(title)) return null;
+
+  const employerStart = html.indexOf('id="block-jobemployerblock"');
+  const employerEnd = html.indexOf("<!-- END OUTPUT from 'modules/custom/jix_interface/templates/jix-job-employer.html.twig' -->", employerStart);
+  const employerHtml = employerStart >= 0 && employerEnd > employerStart ? html.slice(employerStart, employerEnd) : '';
+  const company = stripHtml(employerHtml.match(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i)?.[1] || '');
+  if (!company) return null;
+
+  const summaryStart = html.indexOf('id="block-jobsummaryblock"');
+  const summaryEnd = html.indexOf("<!-- END OUTPUT from 'modules/custom/jix_interface/templates/jix-job-summary.html.twig' -->", summaryStart);
+  const summary = stripHtml(summaryStart >= 0 && summaryEnd > summaryStart ? html.slice(summaryStart, summaryEnd) : '');
+  const location = summary.match(/Location:\s*([^\n]+)/i)?.[1]?.trim() || 'Rwanda';
+  const deadline = parseRwandaPortalDate(summary.match(/Deadline:\s*([^\n]+)/i)?.[1]);
+
+  let description = '';
+  const bodyStart = html.search(/class=["'][^"']*field--name-body[^"']*["']/i);
+  if (bodyStart >= 0) {
+    const bodyEnd = html.indexOf("<!-- END OUTPUT from 'themes/contrib/bootstrap_barrio/templates/field/field--text-with-summary.html.twig' -->", bodyStart);
+    const bodyTagStart = html.lastIndexOf('<div', bodyStart);
+    const bodyContentStart = html.indexOf('>', bodyStart) + 1;
+    const sliceStart = bodyTagStart >= 0 && bodyContentStart > bodyStart ? bodyContentStart : bodyStart;
+    description = stripHtml(html.slice(sliceStart, bodyEnd > sliceStart ? bodyEnd : sliceStart + 12000)).slice(0, 9000);
+  }
+  const postedAt = normalizeDate(
+    html.match(/property=["']article:published_time["'][^>]+content=["']([^"']+)/i)?.[1] ||
+    html.match(/<time[^>]+datetime=["']([^"']+)/i)?.[1]
+  );
+
+  return {
+    id: String(post.nid),
+    title,
+    company,
+    url: canonical,
+    location,
+    country: 'Rwanda',
+    category: 'Rwanda Jobs',
+    description,
+    publication_date: postedAt,
+    expires_at: deadline,
+    remote: /\b(remote|work from home|wfh|home-based)\b/i.test(`${title} ${location} ${description}`),
+    sourceName: 'Job in Rwanda',
+    eligibilityNote: 'Rwanda listing. Check the original advert for its location and work eligibility requirements.',
+  };
+}
+
+function isJobBoardNotice(title) {
+  if (/\b(tender|procurement|request for proposal|expression of interest|invitation to (?:bid|tender)|call for (?:bids|proposals))\b/i.test(title)) return true;
+  return /\bterms of reference\b/i.test(title) && /\b(supply and delivery|construction works|goods|materials|service provider)\b/i.test(title);
+}
+
+export function normalizeSaveTheChildrenRwanda(payload) {
+  const rows = Array.isArray(payload?.items?.[0]?.requisitionList) ? payload.items[0].requisitionList : [];
+  return rows
+    .filter((row) => String(row.PrimaryLocationCountry || '').toUpperCase() === 'RW')
+    .map((row) => ({
+      id: row.Id,
+      title: row.Title,
+      company: 'Save the Children International',
+      url: `https://www.savethechildren.net/careers/apply/details?jid=${encodeURIComponent(row.Id)}`,
+      location: row.PrimaryLocation || 'Rwanda',
+      country: 'Rwanda',
+      category: row.JobFamily || 'Humanitarian & NGO',
+      description: row.ShortDescriptionStr || '',
+      publication_date: row.PostedDate || null,
+      expires_at: row.PostingEndDate || null,
+      sourceName: 'Save the Children International',
+      sourceType: 'employer_direct',
+      eligibilityNote: 'Check the original vacancy for work location and right-to-work requirements.',
+    }));
+}
+
+export async function decodeMifotraAdvertisements(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object' || !payload._data_ || typeof payload._data_ !== 'object') {
+    throw new Error('MIFOTRA returned an unsupported public vacancy response');
+  }
+
+  const entries = Object.entries(payload._data_);
+  if (!entries.length || entries.length > 1_000_000) throw new Error('MIFOTRA returned an invalid compressed vacancy response');
+  const bytes = new Uint8Array(entries.length);
+  for (let index = 0; index < entries.length; index += 1) {
+    const [key, value] = entries[index];
+    if (key !== String(index) || !Number.isInteger(value) || value < 0 || value > 255) {
+      throw new Error('MIFOTRA returned an invalid compressed vacancy response');
+    }
+    bytes[index] = value;
+  }
+
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+    const decoded = await new Response(stream).text();
+    if (decoded.length > 2_000_000) throw new Error('MIFOTRA vacancy response exceeded the size limit');
+    const rows = JSON.parse(decoded);
+    if (!Array.isArray(rows)) throw new Error('MIFOTRA vacancy response was not a listing array');
+    return rows;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('MIFOTRA ')) throw error;
+    throw new Error('MIFOTRA vacancy response could not be decoded');
+  }
+}
+
+export function normalizeMifotraAdvertisements(rows, now = Date.now()) {
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((row) => row && /^\d+$/.test(String(row.id || '')) && ![true, 'true', 1].includes(row.isInternal))
+    .map((row) => {
+      const rawClosingDate = normalizeDate(row.closingDate);
+      const closingDay = rawClosingDate ? new Date(rawClosingDate) : null;
+      if (!closingDay || Number.isNaN(closingDay.getTime())) return null;
+      // The portal publishes a calendar date and a countdown. Prefer the
+      // countdown when it is plausible, otherwise keep the full Rwanda-local
+      // closing day instead of expiring at midnight UTC.
+      const remainingMs = Number(row.closingTimeLeft);
+      const countdownAt = now + remainingMs;
+      const endOfClosingDay = Date.UTC(
+        closingDay.getUTCFullYear(), closingDay.getUTCMonth(), closingDay.getUTCDate(), 21, 59, 59, 999
+      );
+      const closesAt = Number.isFinite(remainingMs) && remainingMs > 0 && Math.abs(countdownAt - endOfClosingDay) <= 36 * 60 * 60 * 1000
+        ? new Date(countdownAt).toISOString()
+        : new Date(endOfClosingDay).toISOString();
+      if (!closesAt || Date.parse(closesAt) <= now) return null;
+      const title = String(row.positionName || '').trim();
+      const company = String(row.entityName || row.entityAcronym || '').trim();
+      if (!title || !company) return null;
+      return {
+        id: String(row.id),
+        title,
+        company,
+        url: `https://recruitment.mifotra.gov.rw/Applications/Apply/${encodeURIComponent(row.id)}`,
+        location: 'Rwanda',
+        country: 'Rwanda',
+        category: 'Rwanda Public Service',
+        employmentType: row.employeeGroupName || '',
+        description: [row.reason, row.jobDescriptions].filter((part) => typeof part === 'string' && part.trim()).join('\n\n').slice(0, 9000),
+        publication_date: row.openingDate || row.requisitionStatusOn || row.adStatusOn || null,
+        expires_at: closesAt,
+        sourceName: 'MIFOTRA Rwanda Civil Service Recruitment Portal',
+        sourceType: 'government_direct',
+        eligibilityNote: 'Official Rwanda public-service vacancy. Check the original advert for citizenship, qualification, and other eligibility requirements.',
+      };
+    })
+    .filter(Boolean);
+}
+
 /**
  * Idealist.org public listing API for Africa nonprofit/NGO jobs.
  */
@@ -619,7 +904,15 @@ async function fetchFeed(feed) {
   const timeout = setTimeout(() => controller.abort(), isXml ? 22000 : 15000);
 
   try {
-    const response = await fetch(feed.url, {
+    let requestUrl = feed.url;
+    if (feed.kind === 'oracle-careers') {
+      const url = new URL(feed.url);
+      url.searchParams.set('onlyData', 'true');
+      url.searchParams.set('expand', 'requisitionList.secondaryLocations');
+      url.searchParams.set('finder', `findReqs;siteNumber=${feed.siteNumber},limit=200,offset=0,sortBy=POSTING_DATES_DESC`);
+      requestUrl = url.toString();
+    }
+    const response = await fetch(requestUrl, {
       signal: controller.signal,
       headers: {
         accept: isXml ? 'application/xml,text/xml' : 'application/json',
@@ -645,6 +938,27 @@ async function fetchFeed(feed) {
         items = Array.isArray(payload) ? payload.slice(0, 60) : [];
       } else if (feed.kind === 'reliefweb') {
         items = normalizeReliefWeb(payload);
+      } else if (feed.kind === 'jobinrwanda') {
+        const posts = (Array.isArray(payload) ? payload : [])
+          .filter((post) => /^\d+$/.test(String(post.nid || '')) && !isJobBoardNotice(stripHtml(post.title || '')))
+          .slice(0, 20);
+        const pages = await Promise.allSettled(posts.map(async (post) => {
+          const detail = await fetch(`https://www.jobinrwanda.com/node/${post.nid}`, {
+            signal: controller.signal,
+            headers: { accept: 'text/html', 'user-agent': 'TalentHub/2.0 (+job aggregation; contact site owner)' },
+          });
+          if (!detail.ok) throw new Error(`Job detail returned HTTP ${detail.status}`);
+          return parseJobInRwandaPage(post, await detail.text());
+        }));
+        const nowMs = Date.now();
+        return pages.flatMap((result) => result.status === 'fulfilled' && result.value ? [result.value] : [])
+          .map((item, index) => normalizeItem(feed.source, item, index))
+          .filter((job) => job && (!job.expiresAt || Date.parse(job.expiresAt) >= nowMs));
+      } else if (feed.kind === 'oracle-careers') {
+        items = normalizeSaveTheChildrenRwanda(payload);
+      } else if (feed.kind === 'mifotra') {
+        const advertisements = await decodeMifotraAdvertisements(payload);
+        items = normalizeMifotraAdvertisements(advertisements);
       } else if (feed.kind === 'mucuruzi') {
         const rawPosts = Array.isArray(payload) ? payload : [];
         const nowMs = Date.now();
@@ -659,6 +973,8 @@ async function fetchFeed(feed) {
           .filter((job) => job && (!job.expiresAt || Date.parse(job.expiresAt) >= nowMs));
       } else if (feed.kind === 'idealist') {
         items = normalizeIdealist(payload);
+      } else if (['greenhouse', 'lever', 'ashby'].includes(feed.kind)) {
+        items = normalizeEmployerBoard(feed, payload);
       } else {
         items = Array.isArray(payload)
           ? payload
@@ -677,7 +993,9 @@ async function fetchFeed(feed) {
       .map((item, index) => normalizeItem(feed.source, item, index))
       .filter((job) => job && (!job.expiresAt || Date.parse(job.expiresAt) >= nowMs));
 
-    if (items.length === 0) throw new Error('Feed returned no usable listings');
+    if (items.length === 0 && !['greenhouse', 'lever', 'ashby', 'jobinrwanda', 'oracle-careers', 'mifotra'].includes(feed.kind)) {
+      throw new Error('Feed returned no usable listings');
+    }
     return jobs;
   } finally {
     clearTimeout(timeout);
@@ -698,6 +1016,17 @@ export function getActiveFeeds(env) {
       label: 'ReliefWeb (Rwanda & East Africa)',
       kind: 'reliefweb',
       url: `https://api.reliefweb.int/v2/jobs?appname=${app}&limit=50&preset=latest&filter[operator]=OR&filter[conditions][0][field]=country.iso3&filter[conditions][0][value]=RWA&filter[conditions][1][field]=country.iso3&filter[conditions][1][value]=UGA&filter[conditions][2][field]=country.iso3&filter[conditions][2][value]=KEN&filter[conditions][3][field]=country.iso3&filter[conditions][3][value]=BDI&filter[conditions][4][field]=country.iso3&filter[conditions][4][value]=TZA&filter[conditions][5][field]=country.iso3&filter[conditions][5][value]=COD&${fields}`,
+    });
+  }
+  for (const board of configuredEmployerBoards(env?.EMPLOYER_JOB_BOARDS)) {
+    feeds.push({
+      source: board.provider,
+      sourceIdPrefix: board.slug,
+      label: board.companyName,
+      companyName: board.companyName,
+      slug: board.slug,
+      kind: board.provider,
+      url: board.url,
     });
   }
   return feeds;
