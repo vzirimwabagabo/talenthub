@@ -23,6 +23,10 @@ const sections = [
     body: "TalentHub runs on Cloudflare Workers and stores application data in its configured Neon Postgres database. The exact database region and backup settings depend on the project configuration and must be confirmed by the operator. Job listings are fetched from their credited public sources. No third-party analytics or advertising cookies are intentionally enabled.",
   },
   {
+    title: "Cookies and browser storage",
+    body: "When you sign in, TalentHub sets a first-party th_session cookie so the site can recognize your session. It is HttpOnly (JavaScript cannot read it), Secure on HTTPS, SameSite=Lax, scoped to the site, and expires after 30 days; signing out clears it. TalentHub does not use advertising or analytics cookies. Your browser's local storage remembers whether you dismissed the cookie information notice; it is not an authentication token and is not sent to the server. You can clear cookies or site storage in your browser settings, though clearing the session cookie signs you out.",
+  },
+  {
     title: "Retention and your choices",
     body: "Administrator security and moderation audit records are retained for up to 365 days, then removed by scheduled cleanup. These records may contain account identifiers; exported copies should be stored privately. Account and profile data is kept until you delete your account. You can review, export, correct, or delete information using your profile and account controls. Some moderation records may be kept in de-identified form to preserve the safety of job listings.",
   },

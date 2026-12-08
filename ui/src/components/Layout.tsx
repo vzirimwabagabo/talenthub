@@ -14,6 +14,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { cn, initials } from "@/lib/format";
 import { Button } from "@/components/ui";
+import CookieNotice from "@/components/CookieNotice";
 
 function Brand({ light = false }: { light?: boolean }) {
   return (
@@ -390,6 +391,7 @@ export default function Layout() {
           </div>
         </div>
       </footer>
+      <CookieNotice />
     </div>
   );
 }
