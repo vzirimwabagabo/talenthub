@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { safeInternalPath } from "@/lib/navigation";
+import PasswordInput from "@/components/PasswordInput";
 import { Button, Card, Field, Input } from "@/components/ui";
 
 export default function Register() {
@@ -92,8 +93,7 @@ export default function Register() {
             />
           </Field>
           <Field label="Password" hint="At least 15 characters." required>
-            <Input
-              type="password"
+            <PasswordInput
               minLength={15}
               maxLength={200}
               required

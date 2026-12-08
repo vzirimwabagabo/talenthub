@@ -4,6 +4,7 @@ import { ArrowRight, LockKeyhole } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { safeInternalPath } from "@/lib/navigation";
+import PasswordInput from "@/components/PasswordInput";
 import { Button, Card, Field, Input } from "@/components/ui";
 
 export default function Login({ adminOnly = false }: { adminOnly?: boolean }) {
@@ -66,8 +67,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean }) {
             />
           </Field>
           <Field label="Password" required>
-            <Input
-              type="password"
+            <PasswordInput
               autoComplete="current-password"
               required
               value={password}

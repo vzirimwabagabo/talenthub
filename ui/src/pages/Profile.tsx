@@ -24,6 +24,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import CvPreview from "@/components/CvPreview";
+import PasswordInput from "@/components/PasswordInput";
 import { Badge, Button, Card, Field, Input, Textarea } from "@/components/ui";
 import { cn } from "@/lib/format";
 
@@ -565,8 +566,7 @@ export default function Profile() {
         </h2>
         <form onSubmit={password} className="mt-4 grid gap-4 sm:grid-cols-2">
           <Field label="Current password" required>
-            <Input
-              type="password"
+            <PasswordInput
               autoComplete="current-password"
               required
               value={currentPassword}
@@ -574,8 +574,7 @@ export default function Profile() {
             />
           </Field>
           <Field label="New password" hint="At least 15 characters." required>
-            <Input
-              type="password"
+            <PasswordInput
               minLength={15}
               maxLength={200}
               autoComplete="new-password"
@@ -622,8 +621,7 @@ export default function Profile() {
           </div>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Confirm current password" className="min-w-[240px] flex-1" required>
-              <Input
-                type="password"
+              <PasswordInput
                 autoComplete="current-password"
                 required
                 value={deletePassword}
