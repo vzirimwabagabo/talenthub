@@ -2,22 +2,22 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui";
 
-const NOTICE_KEY = "talenthub-cookie-notice-seen";
+const CHOICE_KEY = "talenthub-cookie-choice";
 
 export default function CookieNotice() {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
     try {
-      setOpen(window.localStorage.getItem(NOTICE_KEY) !== "yes");
+      setOpen(window.localStorage.getItem(CHOICE_KEY) === null);
     } catch {
       setOpen(true);
     }
   }, []);
 
-  function dismiss() {
+  function choose(choice: "accept-essential" | "ignore-optional") {
     try {
-      window.localStorage.setItem(NOTICE_KEY, "yes");
+      window.localStorage.setItem(CHOICE_KEY, choice);
     } catch {
       // Keep the notice dismissible when browser storage is unavailable.
     }
@@ -26,7 +26,7 @@ export default function CookieNotice() {
 
   function reopen() {
     try {
-      window.localStorage.removeItem(NOTICE_KEY);
+      window.localStorage.removeItem(CHOICE_KEY);
     } catch {
       // The notice can still be opened for this visit.
     }
@@ -54,12 +54,17 @@ export default function CookieNotice() {
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-base font-bold text-slate-950">Cookies at TalentHub</h2>
               <p className="mt-1 text-sm leading-5 text-slate-600">
-                We use an essential, secure cookie to keep your account signed in and protect your session. We do not use advertising or analytics cookies.
+                An essential cookie keeps your account signed in and protects your session. Optional analytics and advertising cookies are off. You can browse without signing in.
                 {" "}<Link to="/privacy" className="font-semibold text-brand-700 underline underline-offset-2">Read our privacy notice</Link>.
               </p>
             </div>
-            <Button type="button" size="sm" variant="secondary" onClick={dismiss} aria-label="Close cookie information">
-              Got it
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="primary" onClick={() => choose("accept-essential")}>
+              Accept essential cookies
+            </Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => choose("ignore-optional")}>
+              Ignore optional cookies
             </Button>
           </div>
         </section>

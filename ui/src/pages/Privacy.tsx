@@ -24,7 +24,7 @@ const sections = [
   },
   {
     title: "Cookies and browser storage",
-    body: "When you sign in, TalentHub sets a first-party th_session cookie so the site can recognize your session. It is HttpOnly (JavaScript cannot read it), Secure on HTTPS, SameSite=Lax, scoped to the site, and expires after 30 days; signing out clears it. TalentHub does not use advertising or analytics cookies. Your browser's local storage remembers whether you dismissed the cookie information notice; it is not an authentication token and is not sent to the server. You can clear cookies or site storage in your browser settings, though clearing the session cookie signs you out.",
+    body: "When you sign in, TalentHub sets a first-party th_session cookie so the site can recognize your session. It is HttpOnly (JavaScript cannot read it), Secure on HTTPS, SameSite=Lax, scoped to the site, and expires after 30 days; signing out clears it. TalentHub does not use advertising or analytics cookies. You can accept essential cookies or ignore optional cookies; because optional tracking is not enabled, both choices keep advertising and analytics cookies off. Your browser's local storage remembers this choice; it is not an authentication token and is not sent to the server. You can clear cookies or site storage in your browser settings, though clearing the session cookie signs you out.",
   },
   {
     title: "Retention and your choices",
