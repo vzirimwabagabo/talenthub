@@ -41,7 +41,15 @@ export function parseCookies(header) {
     if (index === -1) continue;
     const key = part.slice(0, index).trim();
     const value = part.slice(index + 1).trim();
-    if (key) out[key] = decodeURIComponent(value);
+    if (key) {
+      // Malformed client-controlled cookie encoding must not turn an otherwise
+      // unauthenticated request into a server error.
+      try {
+        out[key] = decodeURIComponent(value);
+      } catch {
+        out[key] = value;
+      }
+    }
   }
   return out;
 }

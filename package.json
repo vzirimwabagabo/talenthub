@@ -11,6 +11,7 @@
     "dev:ui": "npm --prefix ui run dev",
     "start": "wrangler dev --port 8787",
     "test:rate-limit": "node --test scripts/rate-limiter-test.mjs",
+    "test:cookie-parser": "node --test scripts/cookie-parser-test.mjs",
     "test:auth-validation": "node --test scripts/auth-validation-test.mjs",
     "test:admin-users": "node --test scripts/admin-users-test.mjs",
     "test:password-hash": "node --test scripts/password-hash-test.mjs",
