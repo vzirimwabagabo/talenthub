@@ -121,11 +121,6 @@ export default function Layout() {
             <NavLink to="/resources" className={navClass}>
               <span className="whitespace-nowrap">Resources</span>
             </NavLink>
-            {!user && (
-              <NavLink to="/admin" className={navClass}>
-                <span className="whitespace-nowrap">Admin sign in</span>
-              </NavLink>
-            )}
             {user && (
               <NavLink to="/dashboard" className={navClass}>
                 <span className="whitespace-nowrap">Dashboard</span>
@@ -249,7 +244,6 @@ export default function Layout() {
                 Remote
               </Link>
               <NavLink to="/resources" className={mobileNavClass}>Work &amp; support resources</NavLink>
-              {!user && <NavLink to="/admin" className={mobileNavClass}>Admin sign in</NavLink>}
               {user && (
                 <NavLink to="/dashboard" className={mobileNavClass}>
                   My Applications
@@ -391,7 +385,6 @@ export default function Layout() {
             <p>© {new Date().getFullYear()} TalentHub. Free for all candidates.</p>
             <div className="flex flex-wrap items-center gap-4">
               <Link to="/privacy" className="underline underline-offset-2 hover:text-white">Privacy</Link>
-              {!user && <Link to="/admin" className="underline underline-offset-2 hover:text-white">Admin sign in</Link>}
               <span>Check each listing’s source, eligibility, and deadline before applying.</span>
             </div>
           </div>
